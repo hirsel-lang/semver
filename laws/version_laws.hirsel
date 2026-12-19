@@ -1,0 +1,471 @@
+//! SemVer 2.0.0 parsing, formatting, precedence, build ordering, increment, and sorting laws.
+//! Ported from dtolnay/semver (test_version.rs, test_identifier.rs) and npm/node-semver.
+
+fn check(ok: bool, msg: String) {
+    if !ok {
+        fail(clone(msg))
+    }
+}
+
+fn must_parse(s: String) -> semver.Version {
+    match semver.parse(s) {
+        Ok(take v) => take v,
+        Error(_) => fail("expected valid version: \(s)"),
+    }
+}
+
+fn must_fail(s: String, expected: semver.Error) {
+    match semver.parse(s) {
+        Ok(_) => fail("expected parse error for: \(s)"),
+        Error(err) => check(err == expected, "wrong error for: \(s)"),
+    }
+}
+
+@test
+fn parse_valid_dtolnay_and_node() -> Result[(), ()] {
+    let v = must_parse("1.2.3")
+    check(v == semver.new(1, 2, 3), "1.2.3")
+    check(!semver.is_prerelease(v), "not pre")
+    check(!semver.has_build(v), "no build")
+
+    let v = must_parse("0.0.0")
+    check(v == semver.new(0, 0, 0), "0.0.0")
+
+    let v = must_parse("1.2.3-alpha1")
+    check(v.major == 1 && v.minor == 2 && v.patch == 3, "core")
+    check(v.pre == [semver.AlphaNumeric("alpha1")], "alpha1")
+    check(semver.is_prerelease(v), "is pre")
+    check(!semver.has_build(v), "no build")
+
+    let v = must_parse("1.2.3+build5")
+    check(v.pre == [], "no pre")
+    check(v.build == ["build5"], "build5")
+    check(!semver.is_prerelease(v), "not pre")
+    check(semver.has_build(v), "has build")
+
+    let v = must_parse("1.2.3+5build")
+    check(v.build == ["5build"], "5build")
+
+    let v = must_parse("1.2.3-alpha1+build5")
+    check(v.pre == [semver.AlphaNumeric("alpha1")], "pre")
+    check(v.build == ["build5"], "build")
+
+    let v = must_parse("1.2.3-1.alpha1.9+build5.7.3aedf")
+    check(
+        v.pre == [semver.Numeric(1), semver.AlphaNumeric("alpha1"), semver.Numeric(9)],
+        "mixed pre",
+    )
+    check(v.build == ["build5", "7", "3aedf"], "mixed build")
+
+    let v = must_parse("1.2.3-0a.alpha1.9+05build.7.3aedf")
+    check(
+        v.pre == [semver.AlphaNumeric("0a"), semver.AlphaNumeric("alpha1"), semver.Numeric(9)],
+        "0a pre",
+    )
+    check(v.build == ["05build", "7", "3aedf"], "05build")
+
+    let v = must_parse("0.4.0-beta.1+0851523")
+    check(v.pre == [semver.AlphaNumeric("beta"), semver.Numeric(1)], "beta.1")
+    check(v.build == ["0851523"], "leading zero build allowed")
+
+    let v = must_parse("1.1.0-beta-10")
+    check(v.pre == [semver.AlphaNumeric("beta-10")], "beta-10")
+
+    // node-semver valid-versions.js vectors
+    check(must_parse("1.2.3-0").pre == [semver.Numeric(0)], "pre 0")
+    check(must_parse("1.2.3-123").pre == [semver.Numeric(123)], "pre 123")
+    check(
+        must_parse("1.2.3-1.2.3").pre == [semver.Numeric(1), semver.Numeric(2), semver.Numeric(3)],
+        "pre 1.2.3",
+    )
+    check(must_parse("1.2.3-1a").pre == [semver.AlphaNumeric("1a")], "1a")
+    check(must_parse("1.2.3-a1").pre == [semver.AlphaNumeric("a1")], "a1")
+    check(
+        must_parse("1.2.3-alpha-.-beta").pre
+            == [semver.AlphaNumeric("alpha-"), semver.AlphaNumeric("-beta")],
+        "hyphens in pre",
+    )
+    check(must_parse("1.2.3---").pre == [semver.AlphaNumeric("--")], "all hyphens")
+    check(must_parse("1.2.3+456").build == ["456"], "numeric build")
+    check(must_parse("1.2.3+new-build").build == ["new-build"], "hyphen build")
+    check(must_parse("1.2.3+build.alpha.beta").build == ["build", "alpha", "beta"], "multi build")
+    check(must_parse("1.2.3+00.001").build == ["00", "001"], "zero build")
+
+    // u64::MAX boundary
+    let max_s =
+        "18446744073709551615.18446744073709551615.18446744073709551615-18446744073709551615"
+    let vmax = must_parse(max_s)
+    check(vmax.major == 18446744073709551615, "u64 max major")
+    check(vmax.minor == 18446744073709551615, "u64 max minor")
+    check(vmax.patch == 18446744073709551615, "u64 max patch")
+    check(vmax.pre == [semver.Numeric(18446744073709551615)], "u64 max pre")
+    check(semver.format(vmax) == max_s, "u64 max roundtrip")
+
+    // Long alphanumeric prerelease with numeric prefix (node-semver #580/#583)
+    let long_id = "928490632884417731e7af463c92b034d6a78268fc993bcb88a57944"
+    let vlong = must_parse("1.2.3-\(long_id)")
+    check(vlong.pre == [semver.AlphaNumeric(clone(long_id))], "long hex id")
+    check(semver.format(vlong) == "1.2.3-\(long_id)", "long hex format")
+    Ok(())
+}
+
+@test
+fn parse_invalid_strict() -> Result[(), ()] {
+    must_fail("", semver.Empty)
+    must_fail("  ", semver.InvalidChar(0))
+    must_fail(" 1.2.3", semver.InvalidChar(0))
+    must_fail("1.2.3 ", semver.InvalidChar(5))
+    must_fail("1.2.3 abc", semver.InvalidChar(5))
+    must_fail("v1.2.3", semver.InvalidChar(0))
+    must_fail("V1.2.3", semver.InvalidChar(0))
+    must_fail("=1.2.3", semver.InvalidChar(0))
+    must_fail("+1.2.3", semver.InvalidChar(0))
+    must_fail("-1.2.3", semver.InvalidChar(0))
+    must_fail("1", semver.UnexpectedEnd)
+    must_fail("1.", semver.UnexpectedEnd)
+    must_fail("1.2", semver.UnexpectedEnd)
+    must_fail("1.2.", semver.UnexpectedEnd)
+    must_fail("1.2.3.4", semver.InvalidChar(5))
+    must_fail("a.b.c", semver.InvalidChar(0))
+    must_fail("1.q.r", semver.InvalidChar(2))
+    must_fail("8\0", semver.InvalidChar(1))
+    must_fail("hello, world", semver.InvalidChar(0))
+
+    // Leading zeros
+    must_fail("07", semver.LeadingZero)
+    must_fail("00.0.0", semver.LeadingZero)
+    must_fail("01.2.3", semver.LeadingZero)
+    must_fail("1.00.3", semver.LeadingZero)
+    must_fail("1.02.3", semver.LeadingZero)
+    must_fail("1.2.00", semver.LeadingZero)
+    must_fail("1.2.03", semver.LeadingZero)
+    must_fail("1.2.3-00", semver.LeadingZero)
+    must_fail("1.2.3-01", semver.LeadingZero)
+    must_fail("1.2.3-alpha.01", semver.LeadingZero)
+    must_fail("1.2.3-01.alpha", semver.LeadingZero)
+
+    // Empty identifiers
+    must_fail("1.2.3-", semver.EmptyIdentifier)
+    must_fail("1.2.3-.", semver.EmptyIdentifier)
+    must_fail("1.2.3-.a", semver.EmptyIdentifier)
+    must_fail("1.2.3-a.", semver.EmptyIdentifier)
+    must_fail("1.2.3-a..b", semver.EmptyIdentifier)
+    must_fail("1.2.3-+build", semver.EmptyIdentifier)
+    must_fail("1.2.3+", semver.EmptyIdentifier)
+    must_fail("1.2.3++", semver.InvalidChar(6))
+    must_fail("1.2.3+.", semver.EmptyIdentifier)
+    must_fail("1.2.3+.a", semver.EmptyIdentifier)
+    must_fail("1.2.3+a.", semver.EmptyIdentifier)
+    must_fail("1.2.3+a..b", semver.EmptyIdentifier)
+    must_fail("1.2.3-alpha+", semver.EmptyIdentifier)
+
+    // Invalid chars in pre/build
+    must_fail("1.2.3-alpha_1", semver.InvalidChar(11))
+    must_fail("1.2.3+build_1", semver.InvalidChar(11))
+    must_fail("1.2.3-a+b+c", semver.InvalidChar(9))
+    must_fail("1.2.3-alpha ", semver.InvalidChar(11))
+    must_fail("1.2.3+build ", semver.InvalidChar(11))
+    must_fail("1.2.3-1.b\0", semver.InvalidChar(9))
+
+    // Overflows (u64::MAX + 1 = 18446744073709551616)
+    must_fail("111111111111111111111.0.0", semver.Overflow)
+    must_fail("18446744073709551616.0.0", semver.Overflow)
+    must_fail("0.18446744073709551616.0", semver.Overflow)
+    must_fail("0.0.18446744073709551616", semver.Overflow)
+    must_fail("1.2.3-18446744073709551616", semver.Overflow)
+    Ok(())
+}
+
+@test
+fn parse_lenient_behavior() -> Result[(), ()] {
+    check(semver.parse_lenient("v1.2.3") == Ok(semver.new(1, 2, 3)), "v prefix")
+    check(semver.parse_lenient("V1.2.3") == Ok(semver.new(1, 2, 3)), "V prefix")
+    check(semver.parse_lenient("  v1.2.3\t") == Ok(semver.new(1, 2, 3)), "trimmed v")
+    check(
+        semver.parse_lenient("v1.2.3-alpha.1+001") == semver.parse("1.2.3-alpha.1+001"),
+        "v with pre and build",
+    )
+    check(semver.parse_lenient("1.2.3") == Ok(semver.new(1, 2, 3)), "plain version")
+    check(semver.parse_lenient("") == Error(semver.Empty), "empty")
+    check(semver.parse_lenient("   ") == Error(semver.Empty), "spaces")
+    check(semver.parse_lenient("v") == Error(semver.UnexpectedEnd), "bare v")
+    check(semver.parse_lenient("vv1.2.3") == Error(semver.InvalidChar(1)), "double v")
+    check(semver.parse_lenient("v01.2.3") == Error(semver.LeadingZero), "leading zero")
+    check(semver.parse_lenient("v1.2") == Error(semver.UnexpectedEnd), "missing patch")
+    check(semver.parse_lenient("v 1.2.3") == Error(semver.InvalidChar(1)), "space after v")
+    Ok(())
+}
+
+@test
+fn format_and_equality() -> Result[(), ()] {
+    let cases: List[
+        String,
+    ] = [
+        "0.0.0",
+        "1.2.3",
+        "1.2.3-alpha1",
+        "1.2.3-alpha.1.0.beta-2",
+        "1.2.3+build.42",
+        "1.2.3-alpha1+42",
+        "0.4.0-beta.1+0851523",
+    ]
+    for c in cases {
+        let v = must_parse(c)
+        check(semver.format(v) == c, "roundtrip: \(c)")
+    }
+
+    let a = must_parse("1.2.3+build.1")
+    let b = must_parse("1.2.3+build.2")
+    let c = must_parse("1.2.3")
+    check(semver.compare(a, b) == Equal, "precedence ignores build")
+    check(semver.compare(a, c) == Equal, "precedence ignores build vs empty")
+    check(semver.equals_precedence(a, b), "equals_precedence")
+    check(semver.equals_precedence(a, c), "equals_precedence vs empty")
+    check(!semver.equals_exact(a, b), "equals_exact differs")
+    check(!semver.equals_exact(a, c), "equals_exact vs empty differs")
+    check(semver.equals_exact(a, must_parse("1.2.3+build.1")), "equals_exact same")
+    check(semver.without_build(a) == c, "without_build")
+    check(
+        semver.equals_exact(
+            semver.without_build(must_parse("1.2.3-rc.1+99")),
+            must_parse("1.2.3-rc.1"),
+        ),
+        "without_build keeps pre",
+    )
+    Ok(())
+}
+
+@test
+fn precedence_spec_and_node_comparisons() -> Result[(), ()] {
+    // SemVer 2.0.0 §11.4.4 official example chain
+    let spec_chain: List[
+        String,
+    ] = [
+        "1.0.0-alpha",
+        "1.0.0-alpha.1",
+        "1.0.0-alpha.beta",
+        "1.0.0-beta",
+        "1.0.0-beta.2",
+        "1.0.0-beta.11",
+        "1.0.0-rc.1",
+        "1.0.0",
+    ]
+    let n = list.len(spec_chain)
+    for i in 0u64 .. n {
+        let vi = must_parse(spec_chain[i])
+        check(semver.compare(vi, vi) == Equal, "reflexive")
+        for j in (i + 1) .. n {
+            let vj = must_parse(spec_chain[j])
+            let si = spec_chain[i]
+            let sj = spec_chain[j]
+            check(semver.compare(vi, vj) == Less, "\(si) < \(sj)")
+            check(semver.compare(vj, vi) == Greater, "\(sj) > \(si)")
+        }
+    }
+
+    // dtolnay/semver prerelease doc chain
+    let pre_chain: List[
+        String,
+    ] = [
+        "1.0.0-alpha",
+        "1.0.0-alpha.85",
+        "1.0.0-alpha.90",
+        "1.0.0-alpha.200",
+        "1.0.0-alpha.0a",
+        "1.0.0-alpha.1a0",
+        "1.0.0-alpha.a",
+        "1.0.0-beta",
+    ]
+    for i in 1u64 .. list.len(pre_chain) {
+        let sa = pre_chain[i - 1]
+        let sb = pre_chain[i]
+        let a = must_parse(sa)
+        let b = must_parse(sb)
+        check(semver.compare(a, b) == Less, "\(sa) < \(sb)")
+    }
+
+    // node-semver test/fixtures/comparisons.js (first > second)
+    let pairs: List[
+        (String, String),
+    ] = [
+        ("0.0.0", "0.0.0-foo"),
+        ("0.0.1", "0.0.0"),
+        ("1.0.0", "0.9.9"),
+        ("0.10.0", "0.9.0"),
+        ("0.99.0", "0.10.0"),
+        ("2.0.0", "1.2.3"),
+        ("1.2.3", "1.2.3-asdf"),
+        ("1.2.3", "1.2.3-4"),
+        ("1.2.3", "1.2.3-4-foo"),
+        ("1.2.3-5-foo", "1.2.3-5"),
+        ("1.2.3-5", "1.2.3-4"),
+        ("1.2.3-5-foo", "1.2.3-5-Foo"),
+        ("3.0.0", "2.7.2+asdf"),
+        ("1.2.3-a.10", "1.2.3-a.5"),
+        ("1.2.3-a.b", "1.2.3-a.5"),
+        ("1.2.3-a.b", "1.2.3-a"),
+        ("1.2.3-a.b.c.10.d.5", "1.2.3-a.b.c.5.d.100"),
+        ("1.2.3-r2", "1.2.3-r100"),
+        ("1.2.3-r100", "1.2.3-R2"),
+        ("1.2.3-alpha2", "0.0.0"),
+        ("1.2.3-alpha2", "1.0.0"),
+        ("1.2.3-alpha2", "1.2.0"),
+        ("1.2.3-alpha2", "1.2.3-alpha1"),
+    ]
+    for pair in pairs {
+        let p0 = pair.0
+        let p1 = pair.1
+        let hi = must_parse(p0)
+        let lo = must_parse(p1)
+        check(semver.compare(hi, lo) == Greater, "\(p0) > \(p1)")
+        check(semver.compare(lo, hi) == Less, "\(p1) < \(p0)")
+    }
+    Ok(())
+}
+
+@test
+fn build_metadata_total_order_and_sort() -> Result[(), ()] {
+    // dtolnay/semver BuildMetadata total order chain
+    let build_chain: List[
+        String,
+    ] = [
+        "1.0.0",
+        "1.0.0+0",
+        "1.0.0+00",
+        "1.0.0+1",
+        "1.0.0+01",
+        "1.0.0+001",
+        "1.0.0+2",
+        "1.0.0+02",
+        "1.0.0+10",
+        "1.0.0+23",
+        "1.0.0+42",
+        "1.0.0+demo",
+        "1.0.0+demo.85",
+        "1.0.0+demo.90",
+        "1.0.0+demo.090",
+        "1.0.0+demo.200",
+        "1.0.0+demo.1a0",
+        "1.0.0+demo.a",
+        "1.0.0+memo",
+    ]
+    let n = list.len(build_chain)
+    for i in 0u64 .. n {
+        let si = build_chain[i]
+        let vi = must_parse(si)
+        check(semver.compare_with_build(vi, vi) == Equal, "build reflexive")
+        for j in (i + 1) .. n {
+            let sj = build_chain[j]
+            let vj = must_parse(sj)
+            check(semver.compare(vi, vj) == Equal, "precedence equal")
+            check(semver.compare_with_build(vi, vj) == Less, "\(si) <build \(sj)")
+            check(semver.compare_with_build(vj, vi) == Greater, "\(sj) >build \(si)")
+        }
+    }
+
+    // node-semver test/functions/sort.js + dtolnay/semver sort example
+    let mut vs: List[
+        semver.Version,
+    ] = [
+        must_parse("1.2.3+1"),
+        must_parse("1.2.3+0"),
+        must_parse("1.2.3"),
+        must_parse("5.9.6"),
+        must_parse("0.1.2"),
+        must_parse("1.0.0-alpha"),
+        must_parse("1.20.0+c144a98"),
+        must_parse("1.20.0"),
+        must_parse("1.20.0+bc17664"),
+    ]
+    semver.sort_versions(mut vs)
+    let expected: List[
+        String,
+    ] = [
+        "0.1.2",
+        "1.0.0-alpha",
+        "1.2.3",
+        "1.2.3+0",
+        "1.2.3+1",
+        "1.20.0",
+        "1.20.0+bc17664",
+        "1.20.0+c144a98",
+        "5.9.6",
+    ]
+    check(list.len(vs) == list.len(expected), "sorted len")
+    for i in 0u64 .. list.len(expected) {
+        let exp = expected[i]
+        check(semver.format(vs[i]) == exp, "sorted[\(exp)]")
+    }
+    Ok(())
+}
+
+@test
+fn next_version_increments() -> Result[(), ()] {
+    check(semver.next_major(must_parse("1.2.3")) == Ok(semver.new(2, 0, 0)), "major 1.2.3")
+    check(
+        semver.next_major(must_parse("1.2.3+build")) == Ok(semver.new(2, 0, 0)),
+        "major clears build",
+    )
+    check(
+        semver.next_major(must_parse("1.0.0-alpha.1")) == Ok(semver.new(1, 0, 0)),
+        "major promotes pre-major",
+    )
+    check(
+        semver.next_major(must_parse("1.2.0-alpha.1")) == Ok(semver.new(2, 0, 0)),
+        "major bumps non-zero minor pre",
+    )
+    check(
+        semver.next_major(must_parse("1.0.1-alpha.1")) == Ok(semver.new(2, 0, 0)),
+        "major bumps non-zero patch pre",
+    )
+
+    check(semver.next_minor(must_parse("1.2.3")) == Ok(semver.new(1, 3, 0)), "minor 1.2.3")
+    check(
+        semver.next_minor(must_parse("1.2.0-alpha.1+b")) == Ok(semver.new(1, 2, 0)),
+        "minor promotes pre-minor",
+    )
+    check(
+        semver.next_minor(must_parse("1.2.3-alpha.1")) == Ok(semver.new(1, 3, 0)),
+        "minor bumps non-zero patch pre",
+    )
+
+    check(semver.next_patch(must_parse("1.2.3")) == Ok(semver.new(1, 2, 4)), "patch 1.2.3")
+    check(
+        semver.next_patch(must_parse("1.2.3-alpha.1+b")) == Ok(semver.new(1, 2, 3)),
+        "patch promotes pre",
+    )
+
+    // Overflow checks
+    let max_v = semver.new(18446744073709551615, 18446744073709551615, 18446744073709551615)
+    check(semver.next_major(max_v) == Error(semver.Overflow), "major overflow")
+    check(semver.next_minor(max_v) == Error(semver.Overflow), "minor overflow")
+    check(semver.next_patch(max_v) == Error(semver.Overflow), "patch overflow")
+    // Promoting a pre-release at u64::MAX does not overflow
+    let max_pre = must_parse("18446744073709551615.0.0-rc.1")
+    check(
+        semver.next_major(max_pre) == Ok(semver.new(18446744073709551615, 0, 0)),
+        "promote max pre",
+    )
+    Ok(())
+}
+
+@test
+fn standalone_identifiers() -> Result[(), ()] {
+    check(semver.parse_prerelease("") == Ok([]), "empty pre")
+    check(semver.parse_prerelease("-") == Ok([semver.AlphaNumeric("-")]), "dash pre")
+    check(
+        semver.parse_prerelease("alpha.1.0a")
+            == Ok([semver.AlphaNumeric("alpha"), semver.Numeric(1), semver.AlphaNumeric("0a")]),
+        "multi pre",
+    )
+    check(semver.parse_prerelease("1.b\0") == Error(semver.InvalidChar(3)), "nul in pre")
+    check(semver.parse_prerelease("01") == Error(semver.LeadingZero), "leading zero in pre")
+    check(semver.parse_prerelease("a..b") == Error(semver.EmptyIdentifier), "empty seg in pre")
+
+    check(semver.parse_build("") == Ok([]), "empty build")
+    check(semver.parse_build("001.build-2") == Ok(["001", "build-2"]), "valid build")
+    check(semver.parse_build("1") != semver.parse_build("001"), "build keeps exact zeros")
+    check(semver.parse_build("a.") == Error(semver.EmptyIdentifier), "trailing dot build")
+    check(semver.parse_build("a+b") == Error(semver.InvalidChar(1)), "plus in build")
+    Ok(())
+}

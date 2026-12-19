@@ -1,0 +1,24 @@
+pkg_v1.Package(
+    name: "hirsel.ai/semver",
+    version: "1.0.0",
+    min_hirsel: "0.5.0",
+    description: Some("Strict zero-authority Semantic Versioning 2.0.0 and version requirement library."),
+    topics: Some(["semver", "version", "versioning", "ranges", "parsing"]),
+    charge: ChargeV1,
+    sources: [
+        ("semver.hirsel", "semver"),
+        ("version.hirsel", "semver"),
+        ("req.hirsel", "semver"),
+    ],
+    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+    tests: Some(Tests(
+        sources: [
+            ("laws/version_laws.hirsel", "laws"),
+            ("laws/req_laws.hirsel", "laws"),
+            ("laws/hirsel_laws.hirsel", "laws"),
+        ],
+        root_limit: Some(67108864),
+        grants: [],
+        runs: [],
+    )),
+)

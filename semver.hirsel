@@ -1,0 +1,222 @@
+//! Strict, zero-authority Semantic Versioning 2.0.0 and version requirement library.
+//!
+//! Provides exact SemVer 2.0.0 parsing, §11 precedence comparison, total-order
+//! sorting, Cargo/npm-compatible version requirements (including `,` AND sets
+//! and `||` OR unions), and a dedicated Hirsel package version validator.
+
+const U32_MAX: u64 = 4294967295
+
+const MAX_HIRSEL_PRE_LEN: u64 = 255
+
+const MAX_HIRSEL_IDENT_LEN: u64 = 64
+
+const MAX_COMPARATORS: u64 = 32
+
+const MAX_BRANCHES: u64 = 32
+
+/// Error returned while parsing or incrementing SemVer versions or requirements.
+pub type Error: key =
+    Empty
+    | UnexpectedEnd
+    | LeadingZero
+    | InvalidChar(u64)
+    | Overflow
+    | EmptyIdentifier
+    | InvalidWildcard
+    | ExpectedComma(u64)
+    | ExcessiveComparators
+    | BuildMetadataNotAllowed
+    | ComponentOutOfRange
+    | IdentifierTooLong
+    | PrereleaseTooLong
+
+/// A single dot-separated pre-release identifier (SemVer 2.0.0 §9).
+///
+/// Pure-digit identifiers are stored as `Numeric(u64)` and compare numerically
+/// with lower precedence than any `AlphaNumeric` identifier.
+pub type PreId: key = Numeric(u64) | AlphaNumeric(String)
+
+/// A Semantic Versioning 2.0.0 version: `MAJOR.MINOR.PATCH[-PRE][+BUILD]`.
+pub type Version: key {
+    major: u64,
+    minor: u64,
+    patch: u64,
+    pre: List[PreId],
+    build: List[String],
+}
+
+/// Comparison operator for a version requirement comparator.
+pub type Op: key = Exact | Greater | GreaterEq | Less | LessEq | Tilde | Caret | Wildcard
+
+/// A single version requirement comparator, such as `>=1.2.3`, `^0.2`, or `1.*`.
+pub type Comparator: key {
+    op: Op,
+    major: u64,
+    minor: Option[u64],
+    patch: Option[u64],
+    pre: List[PreId],
+}
+
+/// A version requirement expressed as a disjunction (`||`) of conjunctions (`,`).
+///
+/// A version matches a `VersionReq` if and only if at least one comparator set
+/// in `sets` matches it. An empty comparator list inside `sets` represents `*`.
+pub type VersionReq: key {
+    sets: List[List[Comparator]],
+}
+
+fn is_ident_byte(b: u8) -> bool noalloc {
+    int.is_ascii_digit(b) || int.is_ascii_alpha(b) || b == b'-'
+}
+
+fn is_hspace(b: u8) -> bool noalloc {
+    b == b' ' || b == b'\t'
+}
+
+fn is_wildcard_byte(b: u8) -> bool noalloc {
+    b == b'*' || b == b'x' || b == b'X'
+}
+
+fn skip_hspace(b: Bytes, start: u64, end: u64) -> u64 noalloc {
+    let mut at = start
+    while at < end && is_hspace(b[at]) {
+        at += 1
+    }
+    at
+}
+
+fn parse_u64_span(b: Bytes, start: u64, end: u64) -> Result[(u64, u64), Error] noalloc {
+    if start >= end {
+        return Error(UnexpectedEnd)
+    }
+    if !int.is_ascii_digit(b[start]) {
+        return Error(InvalidChar(start))
+    }
+    let mut at = start
+    let mut value: u64 = 0
+    while at < end && int.is_ascii_digit(b[at]) {
+        if value == 0 && at > start {
+            return Error(LeadingZero)
+        }
+        let digit: u64 = int.widen(b[at] - b'0')
+        let Some(scaled) = int.checked_mul(value, 10) else {
+            return Error(Overflow)
+        }
+        let Some(next) = int.checked_add(scaled, digit) else {
+            return Error(Overflow)
+        }
+        value = next
+        at += 1
+    }
+    Ok((value, at))
+}
+
+fn parse_pre_segment(input: String, start: u64, end: u64) -> Result[PreId, Error] {
+    if start >= end {
+        return Error(EmptyIdentifier)
+    }
+    let b = string.as_bytes(input)
+    let mut all_digits = true
+    for i in start .. end {
+        let ch = b[i]
+        if !is_ident_byte(ch) {
+            return Error(InvalidChar(i))
+        }
+        if !int.is_ascii_digit(ch) {
+            all_digits = false
+        }
+    }
+    if all_digits {
+        let (value, _) = parse_u64_span(b, start, end)?
+        return Ok(Numeric(value))
+    }
+    Ok(AlphaNumeric(string.from(string.slice(input, start, end))))
+}
+
+fn parse_build_segment(input: String, start: u64, end: u64) -> Result[String, Error] {
+    if start >= end {
+        return Error(EmptyIdentifier)
+    }
+    let b = string.as_bytes(input)
+    for i in start .. end {
+        if !is_ident_byte(b[i]) {
+            return Error(InvalidChar(i))
+        }
+    }
+    Ok(string.from(string.slice(input, start, end)))
+}
+
+fn parse_pre_list(
+    input: String,
+    start: u64,
+    end: u64,
+    stop_on_delim: bool,
+) -> Result[(List[PreId], u64), Error] {
+    let b = string.as_bytes(input)
+    let mut ids: List[PreId] = list.new()
+    let mut seg_start = start
+    let mut at = start
+    while at < end {
+        let ch = b[at]
+        if ch == b'.' {
+            let seg = parse_pre_segment(input, seg_start, at)?
+            list.push(mut ids, take seg)
+            at += 1
+            seg_start = at
+        } else if stop_on_delim && (ch == b'+' || ch == b',' || is_hspace(ch)) {
+            break
+        } else if ch == b'+' && !stop_on_delim {
+            break
+        } else if is_ident_byte(ch) {
+            at += 1
+        } else {
+            return Error(InvalidChar(at))
+        }
+    }
+    let last = parse_pre_segment(input, seg_start, at)?
+    list.push(mut ids, take last)
+    Ok((take ids, at))
+}
+
+fn parse_build_list(
+    input: String,
+    start: u64,
+    end: u64,
+    stop_on_delim: bool,
+) -> Result[(List[String], u64), Error] {
+    let b = string.as_bytes(input)
+    let mut ids: List[String] = list.new()
+    let mut seg_start = start
+    let mut at = start
+    while at < end {
+        let ch = b[at]
+        if ch == b'.' {
+            let seg = parse_build_segment(input, seg_start, at)?
+            list.push(mut ids, take seg)
+            at += 1
+            seg_start = at
+        } else if stop_on_delim && (ch == b',' || is_hspace(ch)) {
+            break
+        } else if is_ident_byte(ch) {
+            at += 1
+        } else {
+            return Error(InvalidChar(at))
+        }
+    }
+    let last = parse_build_segment(input, seg_start, at)?
+    list.push(mut ids, take last)
+    Ok((take ids, at))
+}
+
+fn push_pre_ids(mut out: String, ids: List[PreId]) {
+    let n = list.len(ids)
+    for i in 0u64 .. n {
+        if i > 0 {
+            string.push_char(mut out, '.')
+        }
+        match ids[i] {
+            Numeric(v) => string.push_uint(mut out, v, 10, 1, '0'),
+            AlphaNumeric(s) => string.push(mut out, s),
+        }
+    }
+}

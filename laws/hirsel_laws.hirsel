@@ -1,0 +1,109 @@
+//! Hirsel strict package version profile laws (docs/spec/packages.md §1).
+
+fn repeat_char(ch: String, n: u64) -> String {
+    let mut out = string.with_capacity(n)
+    string.push_repeat(mut out, ch, n)
+    take out
+}
+
+@test
+fn hirsel_profile_valid_versions() -> Result[(), ()] {
+    check(semver.parse_hirsel_version("0.0.0") == Ok(semver.new(0, 0, 0)), "0.0.0")
+    check(semver.parse_hirsel_version("1.0.0") == Ok(semver.new(1, 0, 0)), "1.0.0")
+    check(
+        semver.parse_hirsel_version("4294967295.4294967295.4294967295")
+            == Ok(semver.new(4294967295, 4294967295, 4294967295)),
+        "u32 max components",
+    )
+    check(semver.parse_hirsel_version("0.5.1-pre") == semver.parse("0.5.1-pre"), "0.5.1-pre")
+    check(
+        semver.parse_hirsel_version("0.4.4-canary.20261130120000.g6b4a164")
+            == semver.parse("0.4.4-canary.20261130120000.g6b4a164"),
+        "canary version",
+    )
+
+    // Exact 64-byte identifier boundary
+    let seg64 = repeat_char("a", 64)
+    let v64 = semver.parse_hirsel_version("1.0.0-\(seg64)")
+    check(v64 == semver.parse("1.0.0-\(seg64)"), "64-byte ident allowed")
+
+    // Exact 255-byte pre-release boundary: 64 + 1 + 64 + 1 + 64 + 1 + 60 = 255
+    let seg60 = repeat_char("b", 60)
+    let pre255 = "\(seg64).\(seg64).\(seg64).\(seg60)"
+    check(string.byte_len(pre255) == 255, "pre255 len")
+    check(
+        semver.parse_hirsel_version("1.0.0-\(pre255)") == semver.parse("1.0.0-\(pre255)"),
+        "255-byte pre allowed",
+    )
+    Ok(())
+}
+
+@test
+fn hirsel_profile_rejections_vs_general_semver() -> Result[(), ()] {
+    // u32 overflow rejected in Hirsel profile, accepted in general SemVer
+    check(
+        semver.parse_hirsel_version("4294967296.0.0") == Error(semver.ComponentOutOfRange),
+        "major > u32 max",
+    )
+    check(
+        semver.parse_hirsel_version("0.4294967296.0") == Error(semver.ComponentOutOfRange),
+        "minor > u32 max",
+    )
+    check(
+        semver.parse_hirsel_version("0.0.4294967296") == Error(semver.ComponentOutOfRange),
+        "patch > u32 max",
+    )
+    check(semver.parse("4294967296.0.0") == Ok(semver.new(4294967296, 0, 0)), "general accepts u64")
+
+    // Build metadata disallowed in Hirsel profile, accepted in general SemVer
+    check(
+        semver.parse_hirsel_version("1.0.0+build.1") == Error(semver.BuildMetadataNotAllowed),
+        "build rejected",
+    )
+    check(
+        semver.parse_hirsel_version("1.0.0-rc.1+build.1") == Error(semver.BuildMetadataNotAllowed),
+        "pre+build rejected",
+    )
+    check(
+        semver.parse("1.0.0+build.1") != Error(semver.BuildMetadataNotAllowed),
+        "general accepts build",
+    )
+
+    // 65-byte identifier rejected in Hirsel profile, accepted in general SemVer
+    let seg65 = repeat_char("a", 65)
+    check(
+        semver.parse_hirsel_version("1.0.0-\(seg65)") == Error(semver.IdentifierTooLong),
+        "65-byte ident rejected",
+    )
+    check(
+        semver.parse_hirsel_version("1.0.0-ok.\(seg65)") == Error(semver.IdentifierTooLong),
+        "trailing 65-byte ident rejected",
+    )
+    check(
+        semver.parse("1.0.0-\(seg65)") != Error(semver.IdentifierTooLong),
+        "general accepts 65-byte ident",
+    )
+
+    // 256-byte pre-release rejected in Hirsel profile, accepted in general SemVer
+    let seg64 = repeat_char("a", 64)
+    let seg61 = repeat_char("b", 61)
+    let pre256 = "\(seg64).\(seg64).\(seg64).\(seg61)"
+    check(string.byte_len(pre256) == 256, "pre256 len")
+    check(
+        semver.parse_hirsel_version("1.0.0-\(pre256)") == Error(semver.PrereleaseTooLong),
+        "256-byte pre rejected",
+    )
+    check(
+        semver.parse("1.0.0-\(pre256)") != Error(semver.PrereleaseTooLong),
+        "general accepts 256-byte pre",
+    )
+
+    // Standard strict rejections
+    check(semver.parse_hirsel_version("") == Error(semver.Empty), "empty")
+    check(semver.parse_hirsel_version("v1.0.0") == Error(semver.InvalidChar(0)), "leading v")
+    check(semver.parse_hirsel_version("01.0.0") == Error(semver.LeadingZero), "leading zero")
+    check(semver.parse_hirsel_version("1.0.0-01") == Error(semver.LeadingZero), "pre leading zero")
+    check(semver.parse_hirsel_version("1.0.0-") == Error(semver.EmptyIdentifier), "empty pre")
+    check(semver.parse_hirsel_version("1.0.0-a..b") == Error(semver.EmptyIdentifier), "empty seg")
+    Ok(())
+}

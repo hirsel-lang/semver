@@ -1,0 +1,435 @@
+//! SemVer 2.0.0 version parsing, formatting, comparison, arithmetic, and Hirsel profile.
+
+/// Construct a release `Version` with empty pre-release and build metadata.
+pub fn new(major: u64, minor: u64, patch: u64) -> Version {
+    Version(major, minor, patch, pre: list.new(), build: list.new())
+}
+
+/// Strictly parse a Semantic Versioning 2.0.0 version string.
+///
+/// Rejects leading/trailing whitespace, leading `v`, missing numeric components,
+/// leading zeros on numeric components or numeric pre-release identifiers,
+/// empty identifiers, invalid characters, and `u64` overflows.
+pub fn parse(input: String) -> Result[Version, Error] {
+    let b = string.as_bytes(input)
+    let end = list.len(b)
+    if end == 0 {
+        return Error(Empty)
+    }
+    parse_version_span(input, 0, end)
+}
+
+/// Parse a SemVer 2.0.0 version string leniently.
+///
+/// Trims surrounding ASCII spaces/tabs and accepts a single optional leading
+/// `v` or `V` prefix, then applies strict SemVer 2.0.0 grammar to the version.
+pub fn parse_lenient(input: String) -> Result[Version, Error] {
+    let b = string.as_bytes(input)
+    let mut start = skip_hspace(b, 0, list.len(b))
+    let mut end = list.len(b)
+    while end > start && is_hspace(b[end - 1]) {
+        end -= 1
+    }
+    if start >= end {
+        return Error(Empty)
+    }
+    if b[start] == b'v' || b[start] == b'V' {
+        start += 1
+        if start >= end {
+            return Error(UnexpectedEnd)
+        }
+    }
+    parse_version_span(input, start, end)
+}
+
+/// Parse a version conforming to Hirsel's strict package version profile
+/// (`docs/spec/packages.md` §1):
+///
+/// - `major`, `minor`, and `patch` in `0..=4294967295` (`u32`) with no leading zeros
+/// - no `+build` metadata
+/// - optional `-PRE` of at most 255 bytes total, with dot-separated identifiers
+///   of 1 to 64 bytes of `[0-9A-Za-z-]` and no leading zeros on numeric identifiers
+pub fn parse_hirsel_version(input: String) -> Result[Version, Error] {
+    let b = string.as_bytes(input)
+    let end = list.len(b)
+    if end == 0 {
+        return Error(Empty)
+    }
+    let (major, at0) = parse_u64_span(b, 0, end)?
+    if major > U32_MAX {
+        return Error(ComponentOutOfRange)
+    }
+    if at0 >= end {
+        return Error(UnexpectedEnd)
+    }
+    if b[at0] != b'.' {
+        return Error(InvalidChar(at0))
+    }
+    let (minor, at1) = parse_u64_span(b, at0 + 1, end)?
+    if minor > U32_MAX {
+        return Error(ComponentOutOfRange)
+    }
+    if at1 >= end {
+        return Error(UnexpectedEnd)
+    }
+    if b[at1] != b'.' {
+        return Error(InvalidChar(at1))
+    }
+    let (patch, at2) = parse_u64_span(b, at1 + 1, end)?
+    if patch > U32_MAX {
+        return Error(ComponentOutOfRange)
+    }
+    if at2 == end {
+        return Ok(new(major, minor, patch))
+    }
+    if b[at2] == b'+' {
+        return Error(BuildMetadataNotAllowed)
+    }
+    if b[at2] != b'-' {
+        return Error(InvalidChar(at2))
+    }
+    let pre_start = at2 + 1
+    if pre_start >= end {
+        return Error(EmptyIdentifier)
+    }
+    let pre_len = end - pre_start
+    // Scan first to distinguish disallowed '+' build metadata from length/char errors.
+    let mut seg_start = pre_start
+    let mut at = pre_start
+    let mut ids: List[PreId] = list.new()
+    while at < end {
+        let ch = b[at]
+        if ch == b'+' {
+            return Error(BuildMetadataNotAllowed)
+        }
+        if ch == b'.' {
+            if at - seg_start > MAX_HIRSEL_IDENT_LEN {
+                return Error(IdentifierTooLong)
+            }
+            let seg = parse_pre_segment(input, seg_start, at)?
+            list.push(mut ids, take seg)
+            at += 1
+            seg_start = at
+        } else if is_ident_byte(ch) {
+            at += 1
+        } else {
+            return Error(InvalidChar(at))
+        }
+    }
+    if pre_len > MAX_HIRSEL_PRE_LEN {
+        return Error(PrereleaseTooLong)
+    }
+    if at - seg_start > MAX_HIRSEL_IDENT_LEN {
+        return Error(IdentifierTooLong)
+    }
+    let last = parse_pre_segment(input, seg_start, at)?
+    list.push(mut ids, take last)
+    Ok(Version(major, minor, patch, pre: take ids, build: list.new()))
+}
+
+/// Parse a standalone dot-separated pre-release string (`""` parses to an empty list).
+pub fn parse_prerelease(input: String) -> Result[List[PreId], Error] {
+    let end = string.byte_len(input)
+    if end == 0 {
+        return Ok(list.new())
+    }
+    let (ids, at) = parse_pre_list(input, 0, end, false)?
+    if at != end {
+        return Error(InvalidChar(at))
+    }
+    Ok(take ids)
+}
+
+/// Parse a standalone dot-separated build metadata string (`""` parses to an empty list).
+pub fn parse_build(input: String) -> Result[List[String], Error] {
+    let end = string.byte_len(input)
+    if end == 0 {
+        return Ok(list.new())
+    }
+    let (ids, at) = parse_build_list(input, 0, end, false)?
+    if at != end {
+        return Error(InvalidChar(at))
+    }
+    Ok(take ids)
+}
+
+fn parse_version_span(input: String, start: u64, end: u64) -> Result[Version, Error] {
+    let b = string.as_bytes(input)
+    let (major, at0) = parse_u64_span(b, start, end)?
+    if at0 >= end {
+        return Error(UnexpectedEnd)
+    }
+    if b[at0] != b'.' {
+        return Error(InvalidChar(at0))
+    }
+    let (minor, at1) = parse_u64_span(b, at0 + 1, end)?
+    if at1 >= end {
+        return Error(UnexpectedEnd)
+    }
+    if b[at1] != b'.' {
+        return Error(InvalidChar(at1))
+    }
+    let (patch, at2) = parse_u64_span(b, at1 + 1, end)?
+    let mut at = at2
+    if at == end {
+        return Ok(new(major, minor, patch))
+    }
+    let mut pre: List[PreId] = list.new()
+    if b[at] == b'-' {
+        let (parsed_pre, next_at) = parse_pre_list(input, at + 1, end, false)?
+        pre = parsed_pre
+        at = next_at
+    }
+    let mut build: List[String] = list.new()
+    if at < end && b[at] == b'+' {
+        let (parsed_build, next_at) = parse_build_list(input, at + 1, end, false)?
+        build = parsed_build
+        at = next_at
+    }
+    if at != end {
+        return Error(InvalidChar(at))
+    }
+    Ok(Version(major, minor, patch, pre: take pre, build: take build))
+}
+
+/// Format a `Version` in canonical SemVer 2.0.0 syntax.
+pub fn format(v: Version) -> String {
+    let mut out = string.with_capacity(24)
+    string.push_uint(mut out, v.major, 10, 1, '0')
+    string.push_char(mut out, '.')
+    string.push_uint(mut out, v.minor, 10, 1, '0')
+    string.push_char(mut out, '.')
+    string.push_uint(mut out, v.patch, 10, 1, '0')
+    if list.len(v.pre) > 0 {
+        string.push_char(mut out, '-')
+        push_pre_ids(mut out, v.pre)
+    }
+    let bn = list.len(v.build)
+    if bn > 0 {
+        string.push_char(mut out, '+')
+        for i in 0u64 .. bn {
+            if i > 0 {
+                string.push_char(mut out, '.')
+            }
+            string.push(mut out, v.build[i])
+        }
+    }
+    take out
+}
+
+/// Return whether the version carries a pre-release suffix.
+pub fn is_prerelease(v: Version) -> bool noalloc {
+    list.len(v.pre) > 0
+}
+
+/// Return whether the version carries build metadata.
+pub fn has_build(v: Version) -> bool noalloc {
+    list.len(v.build) > 0
+}
+
+/// Return a copy of `v` with build metadata stripped.
+pub fn without_build(v: Version) -> Version {
+    Version(major: v.major, minor: v.minor, patch: v.patch, pre: clone(v.pre), build: list.new())
+}
+
+/// Increment to the next major release, clearing pre-release and build metadata.
+///
+/// Promotes a pre-major version such as `2.0.0-alpha.1` to `2.0.0`; otherwise
+/// increments `major` and resets `minor` and `patch` to `0`.
+pub fn next_major(v: Version) -> Result[Version, Error] {
+    if v.minor == 0 && v.patch == 0 && is_prerelease(v) {
+        return Ok(new(v.major, 0, 0))
+    }
+    let Some(major) = int.checked_add(v.major, 1) else {
+        return Error(Overflow)
+    }
+    Ok(new(major, 0, 0))
+}
+
+/// Increment to the next minor release, clearing pre-release and build metadata.
+///
+/// Promotes a pre-minor version such as `1.2.0-alpha.1` to `1.2.0`; otherwise
+/// increments `minor` and resets `patch` to `0`.
+pub fn next_minor(v: Version) -> Result[Version, Error] {
+    if v.patch == 0 && is_prerelease(v) {
+        return Ok(new(v.major, v.minor, 0))
+    }
+    let Some(minor) = int.checked_add(v.minor, 1) else {
+        return Error(Overflow)
+    }
+    Ok(new(v.major, minor, 0))
+}
+
+/// Increment to the next patch release, clearing pre-release and build metadata.
+///
+/// Promotes a pre-release such as `1.2.3-alpha.1` to `1.2.3`; otherwise
+/// increments `patch`.
+pub fn next_patch(v: Version) -> Result[Version, Error] {
+    if is_prerelease(v) {
+        return Ok(new(v.major, v.minor, v.patch))
+    }
+    let Some(patch) = int.checked_add(v.patch, 1) else {
+        return Error(Overflow)
+    }
+    Ok(new(v.major, v.minor, patch))
+}
+
+/// Compare two pre-release identifiers per SemVer 2.0.0 §11.4.
+pub fn compare_pre_id(a: PreId, b: PreId) -> Order noalloc {
+    match a {
+        Numeric(x) => match b {
+            Numeric(y) => order.compare(x, y),
+            AlphaNumeric(_) => Less,
+        },
+        AlphaNumeric(x) => match b {
+            Numeric(_) => Greater,
+            AlphaNumeric(y) => order.compare(x, y),
+        },
+    }
+}
+
+/// Compare two pre-release identifier lists per SemVer 2.0.0 §11.3–§11.4.
+///
+/// An empty list represents a normal release and compares greater than any
+/// non-empty pre-release list.
+pub fn compare_pre(a: List[PreId], b: List[PreId]) -> Order noalloc {
+    let na = list.len(a)
+    let nb = list.len(b)
+    if na == 0 && nb == 0 {
+        return Equal
+    }
+    if na == 0 {
+        return Greater
+    }
+    if nb == 0 {
+        return Less
+    }
+    let shared = order.min(na, nb)
+    for i in 0u64 .. shared {
+        let ord = compare_pre_id(a[i], b[i])
+        if ord != Equal {
+            return ord
+        }
+    }
+    order.compare(na, nb)
+}
+
+fn all_ascii_digits(s: String) -> bool noalloc {
+    let b = string.as_bytes(s)
+    let n = list.len(b)
+    if n == 0 {
+        return false
+    }
+    for i in 0u64 .. n {
+        if !int.is_ascii_digit(b[i]) {
+            return false
+        }
+    }
+    true
+}
+
+fn compare_build_segment(a: String, b: String) -> Order noalloc {
+    let a_num = all_ascii_digits(a)
+    let b_num = all_ascii_digits(b)
+    if a_num && b_num {
+        let ba = string.as_bytes(a)
+        let bb = string.as_bytes(b)
+        let na = list.len(ba)
+        let nb = list.len(bb)
+        let mut za: u64 = 0
+        while za < na && ba[za] == b'0' {
+            za += 1
+        }
+        let mut zb: u64 = 0
+        while zb < nb && bb[zb] == b'0' {
+            zb += 1
+        }
+        let sig_a = na - za
+        let sig_b = nb - zb
+        let len_ord = order.compare(sig_a, sig_b)
+        if len_ord != Equal {
+            return len_ord
+        }
+        for i in 0u64 .. sig_a {
+            let d = order.compare(ba[za + i], bb[zb + i])
+            if d != Equal {
+                return d
+            }
+        }
+        return order.compare(na, nb)
+    }
+    if a_num && !b_num {
+        return Less
+    }
+    if !a_num && b_num {
+        return Greater
+    }
+    order.compare(a, b)
+}
+
+/// Deterministically compare two build metadata lists (total order).
+///
+/// Empty build metadata compares less than non-empty build metadata. Numeric
+/// segments compare numerically (with original length as tie-breaker, e.g.
+/// `0 < 00 < 1 < 01 < 2 < 10`) and lower than alphanumeric segments.
+pub fn compare_build(a: List[String], b: List[String]) -> Order noalloc {
+    let na = list.len(a)
+    let nb = list.len(b)
+    let shared = order.min(na, nb)
+    for i in 0u64 .. shared {
+        let ord = compare_build_segment(a[i], b[i])
+        if ord != Equal {
+            return ord
+        }
+    }
+    order.compare(na, nb)
+}
+
+/// Compare two versions by SemVer 2.0.0 §11 precedence.
+///
+/// Build metadata is ignored: versions differing only in `build` compare `Equal`.
+pub fn compare(a: Version, b: Version) -> Order noalloc {
+    let m = order.compare(a.major, b.major)
+    if m != Equal {
+        return m
+    }
+    let n = order.compare(a.minor, b.minor)
+    if n != Equal {
+        return n
+    }
+    let p = order.compare(a.patch, b.patch)
+    if p != Equal {
+        return p
+    }
+    compare_pre(a.pre, b.pre)
+}
+
+/// Totally order two versions: SemVer 2.0.0 §11 precedence first, then build metadata.
+pub fn compare_with_build(a: Version, b: Version) -> Order noalloc {
+    let prec = compare(a, b)
+    if prec != Equal {
+        return prec
+    }
+    compare_build(a.build, b.build)
+}
+
+/// Return whether two versions have identical SemVer 2.0.0 §11 precedence (ignoring build).
+pub fn equals_precedence(a: Version, b: Version) -> bool noalloc {
+    compare(a, b) == Equal
+}
+
+/// Return whether two versions are identical in every field, including build metadata.
+pub fn equals_exact(a: Version, b: Version) -> bool noalloc {
+    a == b
+}
+
+/// Sort `versions` in place in ascending SemVer order (precedence first, then
+/// deterministic build-metadata tie-break).
+pub fn sort_versions(mut versions: List[Version]) {
+    list.sort(
+        mut versions,
+        fn(a: Version, b: Version) -> Order {
+            compare_with_build(a, b)
+        },
+    )
+}
