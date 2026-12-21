@@ -349,6 +349,11 @@ fn req_malformed_and_comparators() -> Result[(), ()] {
         Error(_) => fail("parse_comparator 2.x.x failed"),
     }
     check(semver.format_comparator(c3) == "2.*", "2.x.x format")
+    let c4 = match semver.parse_comparator("2") {
+        Ok(take x) => take x,
+        Error(_) => fail("parse_comparator 2 failed"),
+    }
+    check(semver.format_comparator(c4) == "^2", "2 format")
 
     check(semver.parse_comparator("1.2.3-01") == Error(semver.LeadingZero), "cmp leading zero")
     check(semver.parse_comparator("1.2.3+4.") == Error(semver.EmptyIdentifier), "cmp empty build")
@@ -431,5 +436,30 @@ fn max_and_min_satisfying() -> Result[(), ()] {
     check(semver.max_satisfying(must_req("^3.0.0"), vs) == None, "max none")
     check(semver.min_satisfying(must_req("^3.0.0"), vs) == None, "min none")
     check(semver.max_satisfying(semver.star(), []) == None, "empty list")
+    Ok(())
+}
+
+/// dtolnay/semver test_leading_digit_in_pre_and_build: a pre-release or build identifier
+/// may start with a digit and continue with letters or hyphens, under every operator.
+@test
+fn req_leading_digit_in_pre_and_build() -> Result[(), ()] {
+    let ops: List[String] = ["=", ">", ">=", "<", "<=", "~", "^"]
+    let tails: List[
+        String,
+    ] = [
+        "1.2.3-1a",
+        "1.2.3+1a",
+        "1.2.3-01a",
+        "1.2.3+01",
+        "1.2.3-1+1",
+        "1.2.3-1-1+1-1-1",
+        "1.2.3-1a+1a",
+        "1.2.3-1a-1a+1a-1a-1a",
+    ]
+    for op in ops {
+        for tail in tails {
+            let _ = must_req("\(op) \(tail)")
+        }
+    }
     Ok(())
 }
