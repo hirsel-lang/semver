@@ -74,7 +74,7 @@ profile (`docs/spec/packages.md` §1) separately from general SemVer 2.0.0:
 ```sh
 hirsel fmt --check .
 hirsel check .
-hirsel test . --rerun
+hirsel test . --all --rerun
 hirsel pack . -o /tmp/semver-1.0.0.hpkg
 ```
 
