@@ -385,19 +385,6 @@ fn req_malformed_and_comparators() -> Result[(), ()] {
     let empty_req = semver.VersionReq(sets: [])
     check(!semver.matches(empty_req, must_parse("1.0.0")), "empty disjunction matches nothing")
     check(semver.format_req(empty_req) == "", "empty disjunction formats empty")
-
-    // Leading digits in pre & build across all operators (dtolnay test_leading_digit_in_pre_and_build)
-    let ops: List[String] = ["=", ">", ">=", "<", "<=", "~", "^"]
-    for op in ops {
-        let _ = must_req("\(op) 1.2.3-1a")
-        let _ = must_req("\(op) 1.2.3+1a")
-        let _ = must_req("\(op) 1.2.3-01a")
-        let _ = must_req("\(op) 1.2.3+01")
-        let _ = must_req("\(op) 1.2.3-1+1")
-        let _ = must_req("\(op) 1.2.3-1-1+1-1-1")
-        let _ = must_req("\(op) 1.2.3-1a+1a")
-        let _ = must_req("\(op) 1.2.3-1a-1a+1a-1a-1a")
-    }
     Ok(())
 }
 

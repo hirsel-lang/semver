@@ -21,8 +21,19 @@ jobs:
     uses: hirsel-lang/.github/.github/workflows/package-laws.yml@bf44d0a19ff846c0a2dfbd813923d78e57371560
     with:
       required: |
-        hirsel.ai/semver@1/laws/parse_valid_dtolnay_and_node
+        hirsel.ai/semver@1/laws/build_metadata_total_order_and_sort
+        hirsel.ai/semver@1/laws/faq_test_strings
+        hirsel.ai/semver@1/laws/format_and_equality
+        hirsel.ai/semver@1/laws/hirsel_profile_rejections_vs_general_semver
+        hirsel.ai/semver@1/laws/hirsel_profile_valid_versions
+        hirsel.ai/semver@1/laws/max_and_min_satisfying
+        hirsel.ai/semver@1/laws/next_version_increments
+        hirsel.ai/semver@1/laws/node_increments
+        hirsel.ai/semver@1/laws/node_ranges
+        hirsel.ai/semver@1/laws/node_satisfying_ignores_list_order
         hirsel.ai/semver@1/laws/parse_invalid_strict
+        hirsel.ai/semver@1/laws/parse_lenient_behavior
+        hirsel.ai/semver@1/laws/parse_valid_dtolnay_and_node
         hirsel.ai/semver@1/laws/precedence_spec_and_node_comparisons
         hirsel.ai/semver@1/laws/req_basic_and_exact
         hirsel.ai/semver@1/laws/req_greater_and_less
@@ -32,4 +43,5 @@ jobs:
         hirsel.ai/semver@1/laws/req_tilde_and_caret
         hirsel.ai/semver@1/laws/req_union_or_sets
         hirsel.ai/semver@1/laws/req_wildcards
-      floors: '{".": 19}'
+        hirsel.ai/semver@1/laws/standalone_identifiers
+      floors: '{".": 23}'

@@ -7,7 +7,8 @@ implementations and test suites:
 
 * [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
   defines the strict `MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]` syntax and §11
-  precedence ordering.
+  precedence ordering. The [test strings](https://regex101.com/r/vkijKf/1/)
+  linked from its FAQ are the vectors of `faq_test_strings`.
 * [dtolnay/semver](https://github.com/dtolnay/semver/tree/9e60e4c214ce1d6df47e0db031eb5bf9453789d4)
   informed strict SemVer 2.0.0 parsing, Cargo `Op`/`Comparator`/`VersionReq`
   evaluation semantics, wildcard normalization, build-metadata ordering, and
@@ -19,7 +20,8 @@ implementations and test suites:
   (`test/fixtures/valid-versions.js`, `test/fixtures/invalid-versions.js`,
   `test/fixtures/comparisons.js`, `test/fixtures/range-include.js`,
   `test/fixtures/range-exclude.js`, `test/ranges/max-satisfying.js`,
-  `test/functions/sort.js`).
+  `test/functions/sort.js`, `test/fixtures/increments.js`,
+  `test/ranges/min-satisfying.js`).
 
 ## dtolnay/semver (MIT License)
 
