@@ -8,6 +8,8 @@ const U32_MAX: u64 = 4294967295
 
 const MAX_HIRSEL_PRE_LEN: u64 = 255
 
+const MAX_APP_VERSION_LEN: u64 = 255
+
 const MAX_HIRSEL_IDENT_LEN: u64 = 64
 
 const MAX_COMPARATORS: u64 = 32
@@ -29,6 +31,7 @@ pub type Error: key =
     | ComponentOutOfRange
     | IdentifierTooLong
     | PrereleaseTooLong
+    | VersionTooLong
 
 /// A single dot-separated pre-release identifier (SemVer 2.0.0 §9).
 ///

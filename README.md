@@ -58,16 +58,20 @@ AlphaNumeric(String)`), and build metadata segments (`List[String]`).
   `semver.format_req`, `semver.matches_comparator`, `semver.matches`,
   `semver.max_satisfying`, and `semver.min_satisfying`.
 
-## Hirsel strict package profile
+## Named profiles
 
-`semver.parse_hirsel_version(text)` validates Hirsel's package manifest version
-profile (`docs/spec/packages.md` §1) separately from general SemVer 2.0.0:
-
-* `major`, `minor`, and `patch` in `0..=4294967295` (`u32`) without leading zeros
-* no `+build` metadata (`BuildMetadataNotAllowed`)
-* optional `-PRE` of at most 255 bytes total, with each dot-separated
-  identifier 1 to 64 bytes of `[0-9A-Za-z-]` and no leading zeros on numeric
-  identifiers.
+* `semver.parse_hirsel_package(text)` validates Hirsel's package manifest
+  version profile (`docs/spec/packages.md` §1): `u32` core components without
+  leading zeros, no `+build` metadata (`BuildMetadataNotAllowed`), and optional
+  `-PRE` of at most 255 bytes total with 1..=64-byte `[0-9A-Za-z-]` identifiers
+  and no leading zeros on numeric identifiers.
+* `semver.parse_app_semver_with_build(text)` validates App SemVer versions:
+  total length 1..=255 bytes, `u64` core components without leading zeros, and
+  optional `-PRE` / `+BUILD` with 1..=64-byte `[0-9A-Za-z-]` identifiers (no
+  leading zeros on numeric pre-release identifiers).
+* `semver.parse_canonical_release(text)` validates canonical release versions:
+  `u32` core components without leading zeros and optional strict SemVer 2.0.0
+  `-PRE` and `+BUILD` metadata with no length cap.
 
 ## Verification
 

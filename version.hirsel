@@ -49,7 +49,7 @@ pub fn parse_lenient(input: String) -> Result[Version, Error] {
 /// - no `+build` metadata
 /// - optional `-PRE` of at most 255 bytes total, with dot-separated identifiers
 ///   of 1 to 64 bytes of `[0-9A-Za-z-]` and no leading zeros on numeric identifiers
-pub fn parse_hirsel_version(input: String) -> Result[Version, Error] {
+pub fn parse_hirsel_package(input: String) -> Result[Version, Error] {
     let b = string.as_bytes(input)
     let end = list.len(b)
     if end == 0 {
@@ -125,6 +125,53 @@ pub fn parse_hirsel_version(input: String) -> Result[Version, Error] {
     let last = parse_pre_segment(input, seg_start, at)?
     list.push(mut ids, take last)
     Ok(Version(major, minor, patch, pre: take ids, build: list.new()))
+}
+
+/// Parse an App SemVer version with optional `-PRE` and `+BUILD` metadata:
+///
+/// - total version length `1..=255` bytes
+/// - `major`, `minor`, and `patch` in `0..=u64::MAX` with no leading zeros
+/// - optional `-PRE` with dot-separated identifiers of 1 to 64 bytes of
+///   `[0-9A-Za-z-]` and no leading zeros on numeric identifiers
+/// - optional `+BUILD` with dot-separated identifiers of 1 to 64 bytes of
+///   `[0-9A-Za-z-]`
+pub fn parse_app_semver_with_build(input: String) -> Result[Version, Error] {
+    let end = string.byte_len(input)
+    if end == 0 {
+        return Error(Empty)
+    }
+    if end > MAX_APP_VERSION_LEN {
+        return Error(VersionTooLong)
+    }
+    let v = parse_version_span(input, 0, end)?
+    for seg in v.pre {
+        match seg {
+            Numeric(_) => {},
+            AlphaNumeric(s) => {
+                if string.byte_len(s) > MAX_HIRSEL_IDENT_LEN {
+                    return Error(IdentifierTooLong)
+                }
+            },
+        }
+    }
+    for seg in v.build {
+        if string.byte_len(seg) > MAX_HIRSEL_IDENT_LEN {
+            return Error(IdentifierTooLong)
+        }
+    }
+    Ok(take v)
+}
+
+/// Parse a canonical release version:
+///
+/// - `major`, `minor`, and `patch` in `0..=4294967295` (`u32`) with no leading zeros
+/// - optional strict SemVer 2.0.0 `-PRE` and `+BUILD` metadata with no length cap
+pub fn parse_canonical_release(input: String) -> Result[Version, Error] {
+    let v = parse(input)?
+    if v.major > U32_MAX || v.minor > U32_MAX || v.patch > U32_MAX {
+        return Error(ComponentOutOfRange)
+    }
+    Ok(take v)
 }
 
 /// Parse a standalone dot-separated pre-release string (`""` parses to an empty list).

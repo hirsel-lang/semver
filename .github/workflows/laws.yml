@@ -23,7 +23,9 @@ jobs:
       seed: bootstrap-d273a171
       seed-sha256: 02f5814e9f9b7ccfe7e20e2467185fdc2b4fef3702508156ac2e5f98a6f3119e
       required: |
+        hirsel.ai/semver@1/laws/app_semver_with_build_profile
         hirsel.ai/semver@1/laws/build_metadata_total_order_and_sort
+        hirsel.ai/semver@1/laws/canonical_release_profile
         hirsel.ai/semver@1/laws/faq_test_strings
         hirsel.ai/semver@1/laws/format_and_equality
         hirsel.ai/semver@1/laws/hirsel_profile_rejections_vs_general_semver
@@ -46,4 +48,4 @@ jobs:
         hirsel.ai/semver@1/laws/req_union_or_sets
         hirsel.ai/semver@1/laws/req_wildcards
         hirsel.ai/semver@1/laws/standalone_identifiers
-      floors: '{".": 23}'
+      floors: '{".": 25}'
