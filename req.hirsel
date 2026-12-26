@@ -388,13 +388,32 @@ fn matches_caret(c: Comparator, v: Version) -> bool noalloc {
     compare_pre(v.pre, c.pre) != Less
 }
 
+fn matches_inclusive(c: Comparator, v: Version, excluded: Order) -> bool noalloc {
+    if v.major != c.major {
+        return order.compare(v.major, c.major) != excluded
+    }
+    let Some(m) = c.minor else {
+        return matches_exact(c, v)
+    }
+    if v.minor != m {
+        return order.compare(v.minor, m) != excluded
+    }
+    let Some(p) = c.patch else {
+        return compare_pre(v.pre, c.pre) == Equal
+    }
+    if v.patch != p {
+        return order.compare(v.patch, p) != excluded
+    }
+    compare_pre(v.pre, c.pre) != excluded
+}
+
 fn matches_impl(c: Comparator, v: Version) -> bool noalloc {
     match c.op {
         Exact | Wildcard => matches_exact(c, v),
         Greater => matches_greater(c, v),
-        GreaterEq => matches_exact(c, v) || matches_greater(c, v),
+        GreaterEq => matches_inclusive(c, v, Less),
         Less => matches_less(c, v),
-        LessEq => matches_exact(c, v) || matches_less(c, v),
+        LessEq => matches_inclusive(c, v, Greater),
         Tilde => matches_tilde(c, v),
         Caret => matches_caret(c, v),
     }

@@ -108,6 +108,48 @@ fn req_greater_and_less() -> Result[(), ()] {
 }
 
 @test
+fn req_inclusive_bounds_and_prerelease_compatibility() -> Result[(), ()] {
+    let versions = [
+        "0.9.9",
+        "1.1.0",
+        "1.2.2",
+        "1.2.3-0",
+        "1.2.3-alpha.1",
+        "1.2.3-alpha.2",
+        "1.2.3-beta",
+        "1.2.3",
+        "1.2.3+build",
+        "1.2.4-alpha",
+        "1.2.4",
+        "2.0.0",
+    ]
+    for bound in ["1", "1.2", "1.2.x", "1.2.3", "1.2.3-alpha.1", "1.2.3-beta"] {
+        for op in [">", "<"] {
+            let inclusive = must_req("\(op)=\(bound)")
+            let expanded = must_req("\(op)\(bound) || =\(bound)")
+            for text in versions {
+                let v = must_parse(text)
+                check(
+                    semver.matches(inclusive, v)
+                        == semver.matches(expanded, v), "\(text) against \(op)=\(bound)",
+                )
+            }
+        }
+    }
+    for bounds in [
+        ">=1.2.3-alpha.1, <1.2.4",
+        "<1.2.4, >=1.2.3-alpha.1",
+        ">0.0.0, >=1.2.3-alpha.1, <1.2.4",
+    ] {
+        let r = must_req(bounds)
+        assert_match_all(r, ["1.2.3-alpha.1", "1.2.3-beta", "1.2.3"])
+        assert_match_none(r, ["1.2.3-0", "1.2.4-alpha", "1.2.4", "2.0.0"])
+    }
+    assert_match_none(must_req(">=1.2.3-alpha.1, <=1.2"), ["1.2.3-beta"])
+    Ok(())
+}
+
+@test
 fn req_multiple_comparators() -> Result[(), ()] {
     let r = must_req("> 0.0.9, <= 2.5.3")
     check(semver.format_req(r) == ">0.0.9, <=2.5.3", "multi format")

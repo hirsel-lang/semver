@@ -42,6 +42,10 @@ pub fn parse_lenient(input: String) -> Result[Version, Error] {
     parse_version_span(input, start, end)
 }
 
+fn append_decimal_digit(value: Option[u64], ch: u8) -> Option[u64] noalloc {
+    int.checked_add(int.checked_mul(value?, 10)?, int.widen(ch - b'0'))
+}
+
 /// Parse a version conforming to Hirsel's strict package version profile
 /// (`docs/spec/packages.md` §1):
 ///
@@ -92,38 +96,55 @@ pub fn parse_hirsel_package(input: String) -> Result[Version, Error] {
     if pre_start >= end {
         return Error(EmptyIdentifier)
     }
-    let pre_len = end - pre_start
-    // Scan first to distinguish disallowed '+' build metadata from length/char errors.
-    let mut seg_start = pre_start
-    let mut at = pre_start
     let mut ids: List[PreId] = list.new()
-    while at < end {
-        let ch = b[at]
-        if ch == b'+' {
-            return Error(BuildMetadataNotAllowed)
-        }
-        if ch == b'.' {
-            if at - seg_start > MAX_HIRSEL_IDENT_LEN {
-                return Error(IdentifierTooLong)
+    let mut at = pre_start
+    loop {
+        let start = at
+        let mut numeric = true
+        let mut value = Some(0u64)
+        while at < end {
+            let ch = b[at]
+            if ch == b'.' {
+                break
             }
-            let seg = parse_pre_segment(input, seg_start, at)?
-            list.push(mut ids, take seg)
+            if int.is_ascii_digit(ch) {
+                if numeric {
+                    value = append_decimal_digit(value, ch)
+                }
+            } else if int.is_ascii_alpha(ch) || ch == b'-' {
+                numeric = false
+            } else if ch == b'+' {
+                return Error(BuildMetadataNotAllowed)
+            } else {
+                return Error(InvalidChar(at))
+            }
             at += 1
-            seg_start = at
-        } else if is_ident_byte(ch) {
-            at += 1
-        } else {
-            return Error(InvalidChar(at))
         }
+        if at == end && at - pre_start > MAX_HIRSEL_PRE_LEN {
+            return Error(PrereleaseTooLong)
+        }
+        if at - start > MAX_HIRSEL_IDENT_LEN {
+            return Error(IdentifierTooLong)
+        }
+        if at == start {
+            return Error(EmptyIdentifier)
+        }
+        if numeric {
+            if at - start > 1 && b[start] == b'0' {
+                return Error(LeadingZero)
+            }
+            let Some(number) = value else {
+                return Error(Overflow)
+            }
+            list.push(mut ids, Numeric(number))
+        } else {
+            list.push(mut ids, AlphaNumeric(string.from(string.slice(input, start, at))))
+        }
+        if at == end {
+            break
+        }
+        at += 1
     }
-    if pre_len > MAX_HIRSEL_PRE_LEN {
-        return Error(PrereleaseTooLong)
-    }
-    if at - seg_start > MAX_HIRSEL_IDENT_LEN {
-        return Error(IdentifierTooLong)
-    }
-    let last = parse_pre_segment(input, seg_start, at)?
-    list.push(mut ids, take last)
     Ok(Version(major, minor, patch, pre: take ids, build: list.new()))
 }
 

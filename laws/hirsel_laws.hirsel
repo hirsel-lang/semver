@@ -110,6 +110,35 @@ fn hirsel_profile_rejections_vs_general_semver() -> Result[(), ()] {
 }
 
 @test
+fn hirsel_prerelease_segment_parity() -> Result[(), ()] {
+    for digits in [
+        "",
+        "0",
+        "01",
+        "123",
+        "18446744073709551615",
+        "18446744073709551616",
+        "99999999999999999999999999999",
+        "00000000000000000000000000000",
+    ] {
+        for suffix in ["", "a", "-", "-0", "9", "_"] {
+            for tail in ["", ".1", ".rc.0"] {
+                let text = "1.2.3-dev.\(digits)\(suffix)\(tail)"
+                check(semver.parse_hirsel_package(text) == semver.parse(text), text)
+            }
+        }
+    }
+    for prefix in ["00", "18446744073709551616", repeat_char("a", 65)] {
+        check(
+            semver.parse_hirsel_package("1.2.3-\(prefix)+meta")
+                == Error(semver.BuildMetadataNotAllowed),
+            prefix,
+        )
+    }
+    Ok(())
+}
+
+@test
 fn app_semver_with_build_profile() -> Result[(), ()] {
     // Accepts u64 components, prerelease, and +build (including leading zeros in +build)
     check(semver.parse_app_semver_with_build("0.0.0") == Ok(semver.new(0, 0, 0)), "0.0.0")
