@@ -8,6 +8,8 @@ const U32_MAX: u64 = 4294967295
 
 const U64_MAX: u64 = 18446744073709551615
 
+const MAX_SAFE_DIGITS: u64 = 19
+
 const MAX_HIRSEL_PRE_LEN: u64 = 255
 
 const MAX_APP_VERSION_LEN: u64 = 255
@@ -90,28 +92,40 @@ fn skip_hspace(b: Bytes, start: u64, end: u64) -> u64 noalloc {
     at
 }
 
+fn scan_digits(b: Bytes, start: u64, end: u64) -> (u64, bool, u64) noalloc {
+    let mut at = start
+    let mut value: u64 = 0
+    let mut overflow = false
+    while at < end && int.is_ascii_digit(b[at]) {
+        let digit: u64 = int.widen(b[at] - b'0')
+        if at - start >= MAX_SAFE_DIGITS
+            && (value > U64_MAX / 10 || value == U64_MAX / 10 && digit > U64_MAX % 10) {
+            overflow = true
+        }
+        value = int.wrapping_add(int.wrapping_mul(value, 10), digit)
+        at += 1
+    }
+    (value, overflow, at)
+}
+
 fn parse_u64_span(b: Bytes, start: u64, end: u64) -> Result[(u64, u64), Error] noalloc {
     if start >= end {
         return Error(UnexpectedEnd)
     }
-    if !int.is_ascii_digit(b[start]) {
+    let first = b[start]
+    if !int.is_ascii_digit(first) {
         return Error(InvalidChar(start))
     }
-    let mut at = start
-    let mut value: u64 = 0
-    while at < end && int.is_ascii_digit(b[at]) {
-        if value == 0 && at > start {
-            return Error(LeadingZero)
-        }
-        let digit: u64 = int.widen(b[at] - b'0')
-        let Some(scaled) = int.checked_mul(value, 10) else {
-            return Error(Overflow)
-        }
-        let Some(next) = int.checked_add(scaled, digit) else {
-            return Error(Overflow)
-        }
-        value = next
-        at += 1
+    let next = start + 1
+    if next >= end || !int.is_ascii_digit(b[next]) {
+        return Ok((int.widen(first - b'0'), next))
+    }
+    if first == b'0' {
+        return Error(LeadingZero)
+    }
+    let (value, overflow, at) = scan_digits(b, start, end)
+    if overflow {
+        return Error(Overflow)
     }
     Ok((value, at))
 }
@@ -127,16 +141,8 @@ fn parse_pre_list(
     let mut at = start
     loop {
         let seg_start = at
-        let mut value = 0u64
-        let mut overflow = false
-        while at < end && int.is_ascii_digit(b[at]) {
-            let digit: u64 = int.widen(b[at] - b'0')
-            if value > U64_MAX / 10 || value == U64_MAX / 10 && digit > U64_MAX % 10 {
-                overflow = true
-            }
-            value = int.wrapping_add(int.wrapping_mul(value, 10), digit)
-            at += 1
-        }
+        let (value, overflow, digits_end) = scan_digits(b, at, end)
+        at = digits_end
         let all_digits = at == end || !is_ident_byte(b[at])
         if !all_digits {
             at += 1

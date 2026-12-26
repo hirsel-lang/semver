@@ -35,20 +35,27 @@ pub fn parse_req(input: String) -> Result[VersionReq, Error] {
     if skip_hspace(b, 0, n) >= n {
         return Error(Empty)
     }
+    let first = find_bar(b, 0, n)
+    if first == n {
+        let only = parse_req_branch(input, 0, n)?
+        let mut single: List[List[Comparator]] = list.with_capacity(1)
+        list.push(mut single, take only)
+        return Ok(VersionReq(sets: take single))
+    }
     let mut sets: List[List[Comparator]] = list.new()
     let mut branch_start: u64 = 0
-    let mut i: u64 = 0
+    let mut i = first
     while i < n {
-        if b[i] == b'|' && i + 1 < n && b[i + 1] == b'|' {
+        if i + 1 < n && b[i + 1] == b'|' {
             if list.len(sets) >= MAX_BRANCHES {
                 return Error(ExcessiveComparators)
             }
             let branch = parse_req_branch(input, branch_start, i)?
             list.push(mut sets, take branch)
-            i += 2
-            branch_start = i
+            branch_start = i + 2
+            i = find_bar(b, branch_start, n)
         } else {
-            i += 1
+            i = find_bar(b, i + 1, n)
         }
     }
     if list.len(sets) >= MAX_BRANCHES {
@@ -57,6 +64,14 @@ pub fn parse_req(input: String) -> Result[VersionReq, Error] {
     let last_branch = parse_req_branch(input, branch_start, n)?
     list.push(mut sets, take last_branch)
     Ok(VersionReq(sets: take sets))
+}
+
+fn find_bar(b: Bytes, start: u64, end: u64) -> u64 noalloc {
+    let mut at = start
+    while at < end && b[at] != b'|' {
+        at += 1
+    }
+    at
 }
 
 fn parse_req_branch(input: String, start: u64, end: u64) -> Result[List[Comparator], Error] {
@@ -72,7 +87,18 @@ fn parse_req_branch(input: String, start: u64, end: u64) -> Result[List[Comparat
         }
         return Error(InvalidWildcard)
     }
-    let mut comps: List[Comparator] = list.new()
+    let (first, first_end) = parse_comparator_at(input, at, end)?
+    if first_end >= end {
+        let mut single: List[Comparator] = list.with_capacity(1)
+        list.push(mut single, take first)
+        return Ok(take single)
+    }
+    if b[first_end] != b',' {
+        return Error(ExpectedComma(first_end))
+    }
+    let mut comps: List[Comparator] = list.with_capacity(2)
+    list.push(mut comps, take first)
+    at = first_end + 1
     while true {
         at = skip_hspace(b, at, end)
         if at >= end {
@@ -272,9 +298,6 @@ fn pre_is_compatible(c: Comparator, v: Version) -> bool noalloc {
 }
 
 fn matches_exact(c: Comparator, v: Version) -> bool noalloc {
-    if v.major != c.major {
-        return false
-    }
     match c.minor {
         Some(m) => {
             if v.minor != m {
@@ -295,9 +318,6 @@ fn matches_exact(c: Comparator, v: Version) -> bool noalloc {
 }
 
 fn matches_greater(c: Comparator, v: Version) -> bool noalloc {
-    if v.major != c.major {
-        return v.major > c.major
-    }
     let Some(m) = c.minor else {
         return false
     }
@@ -314,9 +334,6 @@ fn matches_greater(c: Comparator, v: Version) -> bool noalloc {
 }
 
 fn matches_less(c: Comparator, v: Version) -> bool noalloc {
-    if v.major != c.major {
-        return v.major < c.major
-    }
     let Some(m) = c.minor else {
         return false
     }
@@ -333,9 +350,6 @@ fn matches_less(c: Comparator, v: Version) -> bool noalloc {
 }
 
 fn matches_tilde(c: Comparator, v: Version) -> bool noalloc {
-    if v.major != c.major {
-        return false
-    }
     match c.minor {
         Some(m) => {
             if v.minor != m {
@@ -356,9 +370,6 @@ fn matches_tilde(c: Comparator, v: Version) -> bool noalloc {
 }
 
 fn matches_caret(c: Comparator, v: Version) -> bool noalloc {
-    if v.major != c.major {
-        return false
-    }
     let Some(m) = c.minor else {
         return true
     }
@@ -389,9 +400,6 @@ fn matches_caret(c: Comparator, v: Version) -> bool noalloc {
 }
 
 fn matches_inclusive(c: Comparator, v: Version, excluded: Order) -> bool noalloc {
-    if v.major != c.major {
-        return order.compare(v.major, c.major) != excluded
-    }
     let Some(m) = c.minor else {
         return matches_exact(c, v)
     }
@@ -408,6 +416,13 @@ fn matches_inclusive(c: Comparator, v: Version, excluded: Order) -> bool noalloc
 }
 
 fn matches_impl(c: Comparator, v: Version) -> bool noalloc {
+    if v.major != c.major {
+        return if v.major > c.major {
+            c.op == Greater || c.op == GreaterEq
+        } else {
+            c.op == Less || c.op == LessEq
+        }
+    }
     match c.op {
         Exact | Wildcard => matches_exact(c, v),
         Greater => matches_greater(c, v),

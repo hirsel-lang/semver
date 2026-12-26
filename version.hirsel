@@ -42,10 +42,6 @@ pub fn parse_lenient(input: String) -> Result[Version, Error] {
     parse_version_span(input, start, end)
 }
 
-fn append_decimal_digit(value: Option[u64], ch: u8) -> Option[u64] noalloc {
-    int.checked_add(int.checked_mul(value?, 10)?, int.widen(ch - b'0'))
-}
-
 /// Parse a version conforming to Hirsel's strict package version profile
 /// (`docs/spec/packages.md` §1):
 ///
@@ -100,22 +96,18 @@ pub fn parse_hirsel_package(input: String) -> Result[Version, Error] {
     let mut at = pre_start
     loop {
         let start = at
-        let mut numeric = true
-        let mut value = Some(0u64)
+        let (value, overflow, digits_end) = scan_digits(b, at, end)
+        at = digits_end
+        let numeric = at == end || b[at] == b'.'
         while at < end {
             let ch = b[at]
             if ch == b'.' {
                 break
             }
-            if int.is_ascii_digit(ch) {
-                if numeric {
-                    value = append_decimal_digit(value, ch)
+            if !is_ident_byte(ch) {
+                if ch == b'+' {
+                    return Error(BuildMetadataNotAllowed)
                 }
-            } else if int.is_ascii_alpha(ch) || ch == b'-' {
-                numeric = false
-            } else if ch == b'+' {
-                return Error(BuildMetadataNotAllowed)
-            } else {
                 return Error(InvalidChar(at))
             }
             at += 1
@@ -133,10 +125,10 @@ pub fn parse_hirsel_package(input: String) -> Result[Version, Error] {
             if at - start > 1 && b[start] == b'0' {
                 return Error(LeadingZero)
             }
-            let Some(number) = value else {
+            if overflow {
                 return Error(Overflow)
             }
-            list.push(mut ids, Numeric(number))
+            list.push(mut ids, Numeric(value))
         } else {
             list.push(mut ids, AlphaNumeric(string.from(string.slice(input, start, at))))
         }
@@ -363,11 +355,12 @@ pub fn compare_pre_id(a: PreId, b: PreId) -> Order noalloc {
 pub fn compare_pre(a: List[PreId], b: List[PreId]) -> Order noalloc {
     let na = list.len(a)
     let nb = list.len(b)
-    if na == 0 && nb == 0 {
-        return Equal
-    }
     if na == 0 {
-        return Greater
+        return if nb == 0 {
+            Equal
+        } else {
+            Greater
+        }
     }
     if nb == 0 {
         return Less
@@ -382,11 +375,30 @@ pub fn compare_pre(a: List[PreId], b: List[PreId]) -> Order noalloc {
     order.compare(na, nb)
 }
 
+fn all_ascii_digits_lanes(b: Bytes) -> bool noalloc {
+    let last = list.len(b) - 16
+    let zero: Simd[u8, 16] = simd.splat(b'0')
+    let ten: Simd[u8, 16] = simd.splat(10)
+    let mut at: u64 = 0
+    while at < last {
+        let v: Simd[u8, 16] = list.lanes(b, at)
+        if simd.bitmask(simd.lt(simd.wrapping_sub(v, zero), ten)) != 0xffff {
+            return false
+        }
+        at += 16
+    }
+    let tail: Simd[u8, 16] = list.lanes(b, last)
+    simd.bitmask(simd.lt(simd.wrapping_sub(tail, zero), ten)) == 0xffff
+}
+
 fn all_ascii_digits(s: String) -> bool noalloc {
     let b = string.as_bytes(s)
     let n = list.len(b)
     if n == 0 {
         return false
+    }
+    if n >= 16 {
+        return all_ascii_digits_lanes(b)
     }
     for i in 0u64 .. n {
         if !int.is_ascii_digit(b[i]) {
@@ -399,40 +411,40 @@ fn all_ascii_digits(s: String) -> bool noalloc {
 fn compare_build_segment(a: String, b: String) -> Order noalloc {
     let a_num = all_ascii_digits(a)
     let b_num = all_ascii_digits(b)
-    if a_num && b_num {
-        let ba = string.as_bytes(a)
-        let bb = string.as_bytes(b)
-        let na = list.len(ba)
-        let nb = list.len(bb)
-        let mut za: u64 = 0
-        while za < na && ba[za] == b'0' {
-            za += 1
+    if a_num != b_num {
+        return if a_num {
+            Less
+        } else {
+            Greater
         }
-        let mut zb: u64 = 0
-        while zb < nb && bb[zb] == b'0' {
-            zb += 1
-        }
-        let sig_a = na - za
-        let sig_b = nb - zb
-        let len_ord = order.compare(sig_a, sig_b)
-        if len_ord != Equal {
-            return len_ord
-        }
-        for i in 0u64 .. sig_a {
-            let d = order.compare(ba[za + i], bb[zb + i])
-            if d != Equal {
-                return d
-            }
-        }
-        return order.compare(na, nb)
     }
-    if a_num && !b_num {
-        return Less
+    let ba = string.as_bytes(a)
+    let bb = string.as_bytes(b)
+    let na = list.len(ba)
+    let nb = list.len(bb)
+    if !a_num || na == nb {
+        return order.compare(a, b)
     }
-    if !a_num && b_num {
-        return Greater
+    let mut za: u64 = 0
+    while za < na && ba[za] == b'0' {
+        za += 1
     }
-    order.compare(a, b)
+    let mut zb: u64 = 0
+    while zb < nb && bb[zb] == b'0' {
+        zb += 1
+    }
+    let sig_a = na - za
+    let len_ord = order.compare(sig_a, nb - zb)
+    if len_ord != Equal {
+        return len_ord
+    }
+    for i in 0u64 .. sig_a {
+        let d = order.compare(ba[za + i], bb[zb + i])
+        if d != Equal {
+            return d
+        }
+    }
+    order.compare(na, nb)
 }
 
 /// Deterministically compare two build metadata lists (total order).
@@ -457,17 +469,14 @@ pub fn compare_build(a: List[String], b: List[String]) -> Order noalloc {
 ///
 /// Build metadata is ignored: versions differing only in `build` compare `Equal`.
 pub fn compare(a: Version, b: Version) -> Order noalloc {
-    let m = order.compare(a.major, b.major)
-    if m != Equal {
-        return m
+    if a.major != b.major {
+        return order.compare(a.major, b.major)
     }
-    let n = order.compare(a.minor, b.minor)
-    if n != Equal {
-        return n
+    if a.minor != b.minor {
+        return order.compare(a.minor, b.minor)
     }
-    let p = order.compare(a.patch, b.patch)
-    if p != Equal {
-        return p
+    if a.patch != b.patch {
+        return order.compare(a.patch, b.patch)
     }
     compare_pre(a.pre, b.pre)
 }
