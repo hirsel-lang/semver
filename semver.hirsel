@@ -6,6 +6,8 @@
 
 const U32_MAX: u64 = 4294967295
 
+const U64_MAX: u64 = 18446744073709551615
+
 const MAX_HIRSEL_PRE_LEN: u64 = 255
 
 const MAX_APP_VERSION_LEN: u64 = 255
@@ -114,41 +116,6 @@ fn parse_u64_span(b: Bytes, start: u64, end: u64) -> Result[(u64, u64), Error] n
     Ok((value, at))
 }
 
-fn parse_pre_segment(input: String, start: u64, end: u64) -> Result[PreId, Error] {
-    if start >= end {
-        return Error(EmptyIdentifier)
-    }
-    let b = string.as_bytes(input)
-    let mut all_digits = true
-    for i in start .. end {
-        let ch = b[i]
-        if !is_ident_byte(ch) {
-            return Error(InvalidChar(i))
-        }
-        if !int.is_ascii_digit(ch) {
-            all_digits = false
-        }
-    }
-    if all_digits {
-        let (value, _) = parse_u64_span(b, start, end)?
-        return Ok(Numeric(value))
-    }
-    Ok(AlphaNumeric(string.from(string.slice(input, start, end))))
-}
-
-fn parse_build_segment(input: String, start: u64, end: u64) -> Result[String, Error] {
-    if start >= end {
-        return Error(EmptyIdentifier)
-    }
-    let b = string.as_bytes(input)
-    for i in start .. end {
-        if !is_ident_byte(b[i]) {
-            return Error(InvalidChar(i))
-        }
-    }
-    Ok(string.from(string.slice(input, start, end)))
-}
-
 fn parse_pre_list(
     input: String,
     start: u64,
@@ -157,27 +124,51 @@ fn parse_pre_list(
 ) -> Result[(List[PreId], u64), Error] {
     let b = string.as_bytes(input)
     let mut ids: List[PreId] = list.new()
-    let mut seg_start = start
     let mut at = start
-    while at < end {
-        let ch = b[at]
-        if ch == b'.' {
-            let seg = parse_pre_segment(input, seg_start, at)?
-            list.push(mut ids, take seg)
+    loop {
+        let seg_start = at
+        let mut value = 0u64
+        let mut overflow = false
+        while at < end && int.is_ascii_digit(b[at]) {
+            let digit: u64 = int.widen(b[at] - b'0')
+            if value > U64_MAX / 10 || value == U64_MAX / 10 && digit > U64_MAX % 10 {
+                overflow = true
+            }
+            value = int.wrapping_add(int.wrapping_mul(value, 10), digit)
             at += 1
-            seg_start = at
-        } else if stop_on_delim && (ch == b'+' || ch == b',' || is_hspace(ch)) {
-            break
-        } else if ch == b'+' && !stop_on_delim {
-            break
-        } else if is_ident_byte(ch) {
-            at += 1
-        } else {
-            return Error(InvalidChar(at))
         }
+        let all_digits = at == end || !is_ident_byte(b[at])
+        if !all_digits {
+            at += 1
+            while at < end && is_ident_byte(b[at]) {
+                at += 1
+            }
+        }
+        if at < end {
+            let ch = b[at]
+            if ch != b'.' && ch != b'+' && !(stop_on_delim && (ch == b',' || is_hspace(ch))) {
+                return Error(InvalidChar(at))
+            }
+        }
+        if at == seg_start {
+            return Error(EmptyIdentifier)
+        }
+        if all_digits {
+            if at - seg_start > 1 && b[seg_start] == b'0' {
+                return Error(LeadingZero)
+            }
+            if overflow {
+                return Error(Overflow)
+            }
+            list.push(mut ids, Numeric(value))
+        } else {
+            list.push(mut ids, AlphaNumeric(string.from(string.slice(input, seg_start, at))))
+        }
+        if at == end || b[at] != b'.' {
+            break
+        }
+        at += 1
     }
-    let last = parse_pre_segment(input, seg_start, at)?
-    list.push(mut ids, take last)
     Ok((take ids, at))
 }
 
@@ -189,25 +180,24 @@ fn parse_build_list(
 ) -> Result[(List[String], u64), Error] {
     let b = string.as_bytes(input)
     let mut ids: List[String] = list.new()
-    let mut seg_start = start
     let mut at = start
-    while at < end {
-        let ch = b[at]
-        if ch == b'.' {
-            let seg = parse_build_segment(input, seg_start, at)?
-            list.push(mut ids, take seg)
+    loop {
+        let seg_start = at
+        while at < end && is_ident_byte(b[at]) {
             at += 1
-            seg_start = at
-        } else if stop_on_delim && (ch == b',' || is_hspace(ch)) {
-            break
-        } else if is_ident_byte(ch) {
-            at += 1
-        } else {
+        }
+        if at < end && b[at] != b'.' && !(stop_on_delim && (b[at] == b',' || is_hspace(b[at]))) {
             return Error(InvalidChar(at))
         }
+        if at == seg_start {
+            return Error(EmptyIdentifier)
+        }
+        list.push(mut ids, string.from(string.slice(input, seg_start, at)))
+        if at == end || b[at] != b'.' {
+            break
+        }
+        at += 1
     }
-    let last = parse_build_segment(input, seg_start, at)?
-    list.push(mut ids, take last)
     Ok((take ids, at))
 }
 

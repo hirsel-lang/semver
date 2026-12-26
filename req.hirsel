@@ -458,50 +458,28 @@ pub fn matches(req: VersionReq, v: Version) -> bool noalloc {
     false
 }
 
-/// Return the highest-precedence version in `versions` satisfying `req`, or `None`.
-pub fn max_satisfying(req: VersionReq, versions: List[Version]) -> Option[Version] {
+fn best_satisfying(req: VersionReq, versions: List[Version], better: Order) -> Option[Version] {
     let n = list.len(versions)
-    let mut best_idx: Option[u64] = None
-    for i in 0u64 .. n {
-        if matches(req, versions[i]) {
-            match best_idx {
-                None => {
-                    best_idx = Some(i)
-                },
-                Some(b) => {
-                    if compare(versions[i], versions[b]) == Greater {
-                        best_idx = Some(i)
-                    }
-                },
+    for first in 0u64 .. n {
+        if matches(req, versions[first]) {
+            let mut best = first
+            for i in first + 1 .. n {
+                if compare(versions[i], versions[best]) == better && matches(req, versions[i]) {
+                    best = i
+                }
             }
+            return Some(clone(versions[best]))
         }
     }
-    match best_idx {
-        Some(b) => Some(clone(versions[b])),
-        None => None,
-    }
+    None
+}
+
+/// Return the highest-precedence version in `versions` satisfying `req`, or `None`.
+pub fn max_satisfying(req: VersionReq, versions: List[Version]) -> Option[Version] {
+    best_satisfying(req, versions, Greater)
 }
 
 /// Return the lowest-precedence version in `versions` satisfying `req`, or `None`.
 pub fn min_satisfying(req: VersionReq, versions: List[Version]) -> Option[Version] {
-    let n = list.len(versions)
-    let mut best_idx: Option[u64] = None
-    for i in 0u64 .. n {
-        if matches(req, versions[i]) {
-            match best_idx {
-                None => {
-                    best_idx = Some(i)
-                },
-                Some(b) => {
-                    if compare(versions[i], versions[b]) == Less {
-                        best_idx = Some(i)
-                    }
-                },
-            }
-        }
-    }
-    match best_idx {
-        Some(b) => Some(clone(versions[b])),
-        None => None,
-    }
+    best_satisfying(req, versions, Less)
 }
