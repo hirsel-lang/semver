@@ -48,4 +48,6 @@ jobs:
         hirsel.ai/semver@1/laws/req_union_or_sets
         hirsel.ai/semver@1/laws/req_wildcards
         hirsel.ai/semver@1/laws/standalone_identifiers
+        hirsel.ai/semver@1/laws/hirsel_prerelease_segment_parity
+        hirsel.ai/semver@1/laws/req_inclusive_bounds_and_prerelease_compatibility
       floors: '{".": 25}'
