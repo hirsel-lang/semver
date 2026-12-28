@@ -413,12 +413,11 @@ fn matches_inclusive(c: Comparator, v: Version, excluded: Order) -> bool noalloc
 }
 
 fn matches_impl(c: Comparator, v: Version) -> bool noalloc {
-    if v.major != c.major {
-        return if v.major > c.major {
-            c.op == Greater || c.op == GreaterEq
-        } else {
-            c.op == Less || c.op == LessEq
-        }
+    if v.major > c.major {
+        return c.op == Greater || c.op == GreaterEq
+    }
+    if v.major < c.major {
+        return c.op == Less || c.op == LessEq
     }
     match c.op {
         Exact | Wildcard => matches_exact(c, v),
@@ -436,24 +435,6 @@ pub fn matches_comparator(c: Comparator, v: Version) -> bool noalloc {
     matches_impl(c, v) && (!is_prerelease(v) || pre_is_compatible(c, v))
 }
 
-fn matches_set(comps: List[Comparator], v: Version) -> bool noalloc {
-    let n = list.len(comps)
-    for i in 0u64 .. n {
-        if !matches_impl(comps[i], v) {
-            return false
-        }
-    }
-    if !is_prerelease(v) {
-        return true
-    }
-    for i in 0u64 .. n {
-        if pre_is_compatible(comps[i], v) {
-            return true
-        }
-    }
-    false
-}
-
 /// Evaluate whether `v` satisfies `req`.
 ///
 /// A version matches `req` if at least one `||` comparator set matches all of
@@ -461,10 +442,23 @@ fn matches_set(comps: List[Comparator], v: Version) -> bool noalloc {
 /// least one comparator in that set shares the same `(major, minor, patch)`
 /// tuple and specifies a non-empty pre-release identifier.
 pub fn matches(req: VersionReq, v: Version) -> bool noalloc {
-    let sn = list.len(req.sets)
-    for i in 0u64 .. sn {
-        if matches_set(req.sets[i], v) {
-            return true
+    for comps in req.sets {
+        let mut all = true
+        for c in comps {
+            if !matches_impl(c, v) {
+                all = false
+                break
+            }
+        }
+        if all {
+            if !is_prerelease(v) {
+                return true
+            }
+            for c in comps {
+                if pre_is_compatible(c, v) {
+                    return true
+                }
+            }
         }
     }
     false

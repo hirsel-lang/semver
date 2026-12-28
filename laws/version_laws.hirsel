@@ -376,6 +376,15 @@ fn build_metadata_total_order_and_sort() -> Result[(), ()] {
         must_parse("1.20.0+c144a98"),
         must_parse("1.20.0"),
         must_parse("1.20.0+bc17664"),
+        must_parse("3000000.0.0"),
+        must_parse("7.2097152.1"),
+        must_parse("2097151.1.0"),
+        must_parse("7.1.2097152"),
+        must_parse("7.2097151.5"),
+        must_parse("2097151.0.9"),
+        must_parse("7.1.2097152-rc.1"),
+        must_parse("7.2097151.4"),
+        must_parse("7.1.2097151"),
     ]
     semver.sort_versions(mut vs)
     let expected: List[
@@ -390,6 +399,15 @@ fn build_metadata_total_order_and_sort() -> Result[(), ()] {
         "1.20.0+bc17664",
         "1.20.0+c144a98",
         "5.9.6",
+        "7.1.2097151",
+        "7.1.2097152-rc.1",
+        "7.1.2097152",
+        "7.2097151.4",
+        "7.2097151.5",
+        "7.2097152.1",
+        "2097151.0.9",
+        "2097151.1.0",
+        "3000000.0.0",
     ]
     check(list.len(vs) == list.len(expected), "sorted len")
     for i in 0u64 .. list.len(expected) {

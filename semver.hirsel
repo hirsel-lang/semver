@@ -108,6 +108,27 @@ fn scan_digits(b: Bytes, start: u64, end: u64) -> (u64, bool, u64) noalloc {
     (value, overflow, at)
 }
 
+// Reads the number at `start` into `value` and returns the offset after it, or `start` when
+// parse_u64_span would refuse it.
+fn number(b: Bytes, start: u64, end: u64, mut value: u64) -> u64 noalloc {
+    let mut at = start
+    let mut v: u64 = 0
+    while at < end {
+        let digit = int.wrapping_sub(b[at], b'0')
+        if digit > 9 {
+            break
+        }
+        v = int.wrapping_add(int.wrapping_mul(v, 10), int.widen(digit))
+        at += 1
+    }
+    value = v
+    let len = at - start
+    if len > 1 && (b[start] == b'0' || len > MAX_SAFE_DIGITS && scan_digits(b, start, end).1) {
+        return start
+    }
+    at
+}
+
 fn parse_u64_span(b: Bytes, start: u64, end: u64) -> Result[(u64, u64), Error] noalloc {
     if start >= end {
         return Error(UnexpectedEnd)
@@ -137,7 +158,7 @@ fn parse_pre_list(
     stop_on_delim: bool,
 ) -> Result[(List[PreId], u64), Error] {
     let b = string.as_bytes(input)
-    let mut ids: List[PreId] = list.new()
+    let mut ids: List[PreId] = list.with_capacity(2)
     let mut at = start
     loop {
         let seg_start = at
@@ -185,7 +206,7 @@ fn parse_build_list(
     stop_on_delim: bool,
 ) -> Result[(List[String], u64), Error] {
     let b = string.as_bytes(input)
-    let mut ids: List[String] = list.new()
+    let mut ids: List[String] = list.with_capacity(2)
     let mut at = start
     loop {
         let seg_start = at
