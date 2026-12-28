@@ -133,26 +133,23 @@ fn parse_op(b: Bytes, at: u64, end: u64) -> (Op, bool, u64) noalloc {
         return (Caret, true, at)
     }
     let c = b[at]
-    if c == b'=' {
-        return (Exact, false, at + 1)
-    }
-    if c == b'>' {
-        if at + 1 < end && b[at + 1] == b'=' {
-            return (GreaterEq, false, at + 2)
-        }
-        return (Greater, false, at + 1)
-    }
-    if c == b'<' {
-        if at + 1 < end && b[at + 1] == b'=' {
-            return (LessEq, false, at + 2)
-        }
-        return (Less, false, at + 1)
-    }
-    if c == b'~' {
-        return (Tilde, false, at + 1)
-    }
-    if c == b'^' {
-        return (Caret, false, at + 1)
+    match c {
+        b'=' => return (Exact, false, at + 1),
+        b'>' => {
+            if at + 1 < end && b[at + 1] == b'=' {
+                return (GreaterEq, false, at + 2)
+            }
+            return (Greater, false, at + 1)
+        },
+        b'<' => {
+            if at + 1 < end && b[at + 1] == b'=' {
+                return (LessEq, false, at + 2)
+            }
+            return (Less, false, at + 1)
+        },
+        b'~' => return (Tilde, false, at + 1),
+        b'^' => return (Caret, false, at + 1),
+        _ => {},
     }
     (Caret, true, at)
 }
