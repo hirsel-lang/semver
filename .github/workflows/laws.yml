@@ -50,4 +50,6 @@ jobs:
         hirsel.ai/semver@1/laws/standalone_identifiers
         hirsel.ai/semver@1/laws/hirsel_prerelease_segment_parity
         hirsel.ai/semver@1/laws/req_inclusive_bounds_and_prerelease_compatibility
+        hirsel.ai/semver@1/laws/text_representation_boundaries_and_big_numeric_pre
+        hirsel.ai/semver@1/laws/satisfying_matches_oracle_across_operators_and_cap
       floors: '{".": 25}'

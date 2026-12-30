@@ -18,16 +18,23 @@ fn pick_release(candidates: List[semver.Version]) -> Result[Option[semver.Versio
 ## Versions
 
 `semver.Version` represents `MAJOR.MINOR.PATCH[-PRE][+BUILD]` with `u64`
-numeric components, typed pre-release identifiers (`PreId = Numeric(u64) |
-AlphaNumeric(String)`), and build metadata segments (`List[String]`).
+numeric components and validated text wrappers for pre-release
+(`semver.Prerelease`) and build metadata (`semver.BuildMetadata`).
 
 * `semver.parse(text)` enforces strict SemVer 2.0.0 syntax: exactly three
   numeric components, no leading zeros on numeric components or numeric
   pre-release identifiers, no empty segments, no leading `v`, no whitespace,
-  and checked `u64` bounds.
+  and checked `u64` bounds on core components. Numeric pre-release identifiers
+  of arbitrary digit length are accepted and compared numerically.
 * `semver.parse_lenient(text)` trims outer ASCII spaces/tabs and strips a
   single optional leading `v`/`V`, then applies strict SemVer 2.0.0 parsing.
 * `semver.format(v)` renders canonical SemVer 2.0.0 text.
+* `semver.empty_prerelease()`, `semver.empty_build()`,
+  `semver.prerelease_is_empty(p)`, `semver.build_is_empty(b)`,
+  `semver.prerelease_str(p)`, `semver.build_str(b)`,
+  `semver.push_prerelease(mut out, p)`, `semver.push_build(mut out, b)`, and
+  `semver.next_pre_id(p, at)` (yielding `PreId = Numeric(String) |
+  AlphaNumeric(String)`) construct, inspect, stream, and iterate suffixes.
 * `semver.compare(a, b)` implements SemVer 2.0.0 §11 precedence: numeric core
   first, pre-release < normal release, numeric pre-release < alphanumeric
   pre-release, and build metadata ignored.

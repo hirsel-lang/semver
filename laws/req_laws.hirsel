@@ -524,3 +524,115 @@ fn req_leading_digit_in_pre_and_build() -> Result[(), ()] {
     }
     Ok(())
 }
+
+@test
+fn satisfying_matches_oracle_across_operators_and_cap() -> Result[(), ()] {
+    let pool: List[
+        semver.Version,
+    ] = [
+        must_parse("0.0.0-alpha.1"),
+        must_parse("0.0.0"),
+        must_parse("0.0.1"),
+        must_parse("0.1.0"),
+        must_parse("0.1.5"),
+        must_parse("0.2.0-rc.1"),
+        must_parse("0.2.0"),
+        must_parse("0.1048574.1"),
+        must_parse("0.1048575.0"),
+        must_parse("0.1048576.0"),
+        must_parse("1.0.0-alpha.1"),
+        must_parse("1.0.0"),
+        must_parse("1.2.3-rc.1"),
+        must_parse("1.2.3+b1"),
+        must_parse("1.2.3+b2"),
+        must_parse("1.2.4"),
+        must_parse("1.2.2097150"),
+        must_parse("1.2.2097151"),
+        must_parse("1.2.2097152"),
+        must_parse("1.2097150.0"),
+        must_parse("1.2097151.0"),
+        must_parse("1.2097152.0"),
+        must_parse("2.0.0"),
+        must_parse("2097150.0.0"),
+        must_parse("2097151.0.0"),
+        must_parse("2097152.0.0"),
+        must_parse("18446744073709551615.0.0"),
+    ]
+    let reqs: List[
+        String,
+    ] = [
+        "*",
+        "=0.0.0",
+        "=1.2.3",
+        "=1.2",
+        "=1",
+        "1.*",
+        "1.2.*",
+        "^0.0.0",
+        "^0.0.1",
+        "^0.1.0",
+        "^0.0",
+        "^0",
+        "^1.2.3",
+        "^1.2",
+        "^1",
+        "~1.2.3",
+        "~1.2",
+        "~1",
+        ">0",
+        ">1",
+        ">1.2",
+        ">1.2.3",
+        ">1.2.2097150",
+        ">2097150",
+        ">=0.0.0",
+        ">=1.2.3, <2.0.0",
+        ">=1.2.3, <1.3.0",
+        ">=1.2.3, <1.2.4",
+        "<0.0.0",
+        "<0.0.1",
+        "<0.1.0",
+        "<1.0.0",
+        "<1",
+        "<1.2",
+        "<=0.0.0",
+        "<=1",
+        "<=1.2",
+        "<=1.2.3",
+        "^1.2.3-rc.1",
+        ">=0.0.0, <0.0.0",
+        "=1.2.3 || =2097152.0.0",
+    ]
+    for r_str in reqs {
+        let req = must_req(r_str)
+        let mut ref_max: Option[semver.Version] = None
+        let mut ref_min: Option[semver.Version] = None
+        for v in pool {
+            if semver.matches(req, v) {
+                match ref_max {
+                    None => {
+                        ref_max = Some(clone(v))
+                    },
+                    Some(cur) => {
+                        if semver.compare(v, cur) == Greater {
+                            ref_max = Some(clone(v))
+                        }
+                    },
+                }
+                match ref_min {
+                    None => {
+                        ref_min = Some(clone(v))
+                    },
+                    Some(cur) => {
+                        if semver.compare(v, cur) == Less {
+                            ref_min = Some(clone(v))
+                        }
+                    },
+                }
+            }
+        }
+        check(semver.max_satisfying(req, pool) == ref_max, "max oracle \(r_str)")
+        check(semver.min_satisfying(req, pool) == ref_min, "min oracle \(r_str)")
+    }
+    Ok(())
+}
