@@ -477,7 +477,7 @@ fn req_core_key(major: u64, minor: u64, patch: u64) -> u64 noalloc {
         return pack_core(major, minor, patch)
     }
     if major >= CORE_CAP {
-        return U64_MAX
+        return int.U64_MAX
     }
     pack_core(major, order.min(minor, CORE_CAP), order.min(patch, CORE_CAP))
 }
@@ -512,8 +512,8 @@ fn exact_comp_range(c: Comparator) -> Option[(u64, u64)] noalloc {
                             pack_core(0, 0, p)
                         },
                     ),
-                    GreaterEq => (pack_core(major, m, p), U64_MAX),
-                    Greater => (pack_core(major, m, p + 1), U64_MAX),
+                    GreaterEq => (pack_core(major, m, p), int.U64_MAX),
+                    Greater => (pack_core(major, m, p + 1), int.U64_MAX),
                     LessEq => (0, pack_core(major, m, p)),
                     Less => {
                         if p > 0 {
@@ -540,8 +540,8 @@ fn exact_comp_range(c: Comparator) -> Option[(u64, u64)] noalloc {
                         pack_core(0, m, CORE_CAP)
                     },
                 ),
-                GreaterEq => (pack_core(major, m, 0), U64_MAX),
-                Greater => (pack_core(major, m + 1, 0), U64_MAX),
+                GreaterEq => (pack_core(major, m, 0), int.U64_MAX),
+                Greater => (pack_core(major, m + 1, 0), int.U64_MAX),
                 LessEq => (0, pack_core(major, m, CORE_CAP)),
                 Less => {
                     if m > 0 {
@@ -561,8 +561,8 @@ fn exact_comp_range(c: Comparator) -> Option[(u64, u64)] noalloc {
                 | Wildcard
                 | Tilde
                 | Caret => (pack_core(major, 0, 0), pack_core(major, CORE_CAP, CORE_CAP)),
-            GreaterEq => (pack_core(major, 0, 0), U64_MAX),
-            Greater => (pack_core(major + 1, 0, 0), U64_MAX),
+            GreaterEq => (pack_core(major, 0, 0), int.U64_MAX),
+            Greater => (pack_core(major + 1, 0, 0), int.U64_MAX),
             LessEq => (0, pack_core(major, CORE_CAP, CORE_CAP)),
             Less => {
                 if major > 0 {
@@ -577,12 +577,12 @@ fn exact_comp_range(c: Comparator) -> Option[(u64, u64)] noalloc {
 
 // The least and greatest req_core_key of the versions a comparator can match.
 fn key_range(c: Comparator) -> (u64, u64) noalloc {
-    let in_major = req_core_key(c.major, U64_MAX, U64_MAX)
+    let in_major = req_core_key(c.major, int.U64_MAX, int.U64_MAX)
     let mut least = req_core_key(c.major, 0, 0)
     let mut most = in_major
     if let Some(minor) = c.minor {
         least = req_core_key(c.major, minor, option.unwrap_or(c.patch, 0))
-        most = req_core_key(c.major, minor, U64_MAX)
+        most = req_core_key(c.major, minor, int.U64_MAX)
     }
     match c.op {
         Exact | Wildcard | Tilde => (least, most),
@@ -594,7 +594,7 @@ fn key_range(c: Comparator) -> (u64, u64) noalloc {
                 most
             },
         ),
-        Greater | GreaterEq => (least, U64_MAX),
+        Greater | GreaterEq => (least, int.U64_MAX),
         Less | LessEq => (0, most),
     }
 }
@@ -622,14 +622,14 @@ fn best_satisfying_exact(
                 best = i
                 if better == Greater {
                     if key >= most {
-                        least = U64_MAX
+                        least = int.U64_MAX
                         width = 0
                     } else {
                         least = key + 1
                         width = most - least
                     }
                 } else if key <= least {
-                    least = U64_MAX
+                    least = int.U64_MAX
                     width = 0
                 } else {
                     most = key - 1
@@ -641,14 +641,14 @@ fn best_satisfying_exact(
             let key = req_core_key(m, mi, p)
             if better == Greater {
                 if key > most {
-                    least = U64_MAX
+                    least = int.U64_MAX
                     width = 0
                 } else if key >= least {
                     least = key
                     width = most - least
                 }
             } else if key < least {
-                least = U64_MAX
+                least = int.U64_MAX
                 width = 0
             } else if key <= most {
                 most = key
@@ -665,7 +665,7 @@ fn best_satisfying_exact(
 fn best_satisfying(req: VersionReq, versions: List[Version], better: Order) -> Option[Version] {
     if list.len(req.sets) == 1 {
         let mut low: u64 = 0
-        let mut high = U64_MAX
+        let mut high = int.U64_MAX
         let mut exact = true
         for c in req.sets[0] {
             match exact_comp_range(c) {
@@ -686,11 +686,11 @@ fn best_satisfying(req: VersionReq, versions: List[Version], better: Order) -> O
             return best_satisfying_exact(req, versions, better, low, high)
         }
     }
-    let mut least = U64_MAX
+    let mut least = int.U64_MAX
     let mut most: u64 = 0
     for comps in req.sets {
         let mut low: u64 = 0
-        let mut high = U64_MAX
+        let mut high = int.U64_MAX
         for c in comps {
             let (from, to) = key_range(c)
             low = order.max(low, from)

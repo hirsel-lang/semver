@@ -4,10 +4,6 @@
 //! sorting, Cargo/npm-compatible version requirements (including `,` AND sets
 //! and `||` OR unions), and a dedicated Hirsel package version validator.
 
-const U32_MAX: u64 = 4294967295
-
-const U64_MAX: u64 = 18446744073709551615
-
 const MAX_SAFE_DIGITS: u64 = 19
 
 const MAX_SHORT_LEN: u64 = 16
@@ -188,7 +184,7 @@ fn text_from_span_slow(input: String, b: Bytes, start: u64, end: u64) -> Text {
         let shift = (8 - len) << 3
         if start + 8 <= list.len(b) {
             let w: u64 = list.word_be(b, start)
-            return Short(w & (U64_MAX << shift), 0)
+            return Short(w & (int.U64_MAX << shift), 0)
         }
         let mut lo: u64 = 0
         for i in start .. end {
@@ -282,7 +278,7 @@ fn scan_digits(b: Bytes, start: u64, end: u64) -> (u64, bool, u64) noalloc {
     while at < end && int.is_ascii_digit(b[at]) {
         let digit: u64 = int.widen(b[at] - b'0')
         if at - start >= MAX_SAFE_DIGITS
-            && (value > U64_MAX / 10 || value == U64_MAX / 10 && digit > U64_MAX % 10) {
+            && (value > int.U64_MAX / 10 || value == int.U64_MAX / 10 && digit > int.U64_MAX % 10) {
             overflow = true
         }
         value = int.wrapping_add(int.wrapping_mul(value, 10), digit)

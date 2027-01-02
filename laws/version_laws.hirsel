@@ -684,3 +684,300 @@ fn text_representation_boundaries_and_big_numeric_pre() -> Result[(), ()] {
     }
     Ok(())
 }
+
+fn oracle_digits(s: String) -> bool {
+    let b = string.as_bytes(s)
+    if list.len(b) == 0 {
+        return false
+    }
+    for i in 0u64 .. list.len(b) {
+        if !int.is_ascii_digit(b[i]) {
+            return false
+        }
+    }
+    true
+}
+
+fn oracle_cmp_bytes(a: Bytes, b: Bytes) -> Order {
+    let n = order.min(list.len(a), list.len(b))
+    for i in 0u64 .. n {
+        if a[i] < b[i] {
+            return Less
+        }
+        if a[i] > b[i] {
+            return Greater
+        }
+    }
+    order.compare(list.len(a), list.len(b))
+}
+
+fn oracle_split_dots(s: String) -> List[String] {
+    let mut parts: List[String] = list.new()
+    if string.byte_len(s) == 0 {
+        return take parts
+    }
+    let b = string.as_bytes(s)
+    let mut start = 0u64
+    for i in 0u64 .. list.len(b) {
+        if b[i] == b'.' {
+            list.push(mut parts, string.from(string.slice(s, start, i)))
+            start = i + 1
+        }
+    }
+    list.push(mut parts, string.from(string.slice(s, start, list.len(b))))
+    take parts
+}
+
+fn oracle_cmp_pre(a: String, b: String) -> Order {
+    let ae = string.byte_len(a) == 0
+    let be = string.byte_len(b) == 0
+    if ae && be {
+        return Equal
+    }
+    if ae {
+        return Greater
+    }
+    if be {
+        return Less
+    }
+    let pa = oracle_split_dots(a)
+    let pb = oracle_split_dots(b)
+    let n = order.min(list.len(pa), list.len(pb))
+    for i in 0u64 .. n {
+        let sa = pa[i]
+        let sb = pb[i]
+        let na = oracle_digits(sa)
+        let nb = oracle_digits(sb)
+        let c = if na && nb {
+            let la = string.byte_len(sa)
+            let lb = string.byte_len(sb)
+            if la != lb {
+                order.compare(la, lb)
+            } else {
+                oracle_cmp_bytes(string.as_bytes(sa), string.as_bytes(sb))
+            }
+        } else if na {
+            Less
+        } else if nb {
+            Greater
+        } else {
+            oracle_cmp_bytes(string.as_bytes(sa), string.as_bytes(sb))
+        }
+        if c != Equal {
+            return c
+        }
+    }
+    order.compare(list.len(pa), list.len(pb))
+}
+
+fn oracle_cmp_build(a: String, b: String) -> Order {
+    let pa = oracle_split_dots(a)
+    let pb = oracle_split_dots(b)
+    let n = order.min(list.len(pa), list.len(pb))
+    for i in 0u64 .. n {
+        let sa = pa[i]
+        let sb = pb[i]
+        let na = oracle_digits(sa)
+        let nb = oracle_digits(sb)
+        let c = if na && nb {
+            let la = string.byte_len(sa)
+            let lb = string.byte_len(sb)
+            let cmp = oracle_cmp_bytes(string.as_bytes(sa), string.as_bytes(sb))
+            if la != lb {
+                order.compare(la, lb)
+            } else {
+                cmp
+            }
+        } else {
+            oracle_cmp_bytes(string.as_bytes(sa), string.as_bytes(sb))
+        }
+        if c != Equal {
+            return c
+        }
+    }
+    order.compare(list.len(pa), list.len(pb))
+}
+
+fn oracle_cmp_version(a: semver.Version, b: semver.Version, with_build: bool) -> Order {
+    let c0 = order.compare(a.major, b.major)
+    if c0 != Equal {
+        return c0
+    }
+    let c1 = order.compare(a.minor, b.minor)
+    if c1 != Equal {
+        return c1
+    }
+    let c2 = order.compare(a.patch, b.patch)
+    if c2 != Equal {
+        return c2
+    }
+    let c3 = oracle_cmp_pre(semver.prerelease_str(a.pre), semver.prerelease_str(b.pre))
+    if c3 != Equal || !with_build {
+        return c3
+    }
+    oracle_cmp_build(semver.build_str(a.build), semver.build_str(b.build))
+}
+
+fn draw_ident_text(mut s: std.prop.Source, allow_leading_zero: bool) -> String {
+    let target_len = match std.prop.below(mut s, 8) {
+        0 => 0u64,
+        1 => 1u64,
+        2 => 8u64,
+        3 => 15u64,
+        4 => 16u64,
+        5 => 17u64,
+        6 => 18u64,
+        _ => 1 + std.prop.below(mut s, 24),
+    }
+    if target_len == 0 {
+        return ""
+    }
+    let mut out = string.with_capacity(target_len)
+    let mut seg_start = 0u64
+    let mut seg_all_digits = true
+    let alpha = b"0123456789abcxyzABCXYZ-"
+    for i in 0u64 .. target_len {
+        let can_dot = i > seg_start && i + 1 < target_len && std.prop.below(mut s, 6) == 0
+        if can_dot {
+            string.push_char(mut out, '.')
+            seg_start = i + 1
+            seg_all_digits = true
+            continue
+        }
+        let digit_only = std.prop.below(mut s, 2) == 0
+        let mut ch = if digit_only {
+            let d = std.prop.below(mut s, 10)
+            b'0' + int.truncate(d)
+        } else {
+            alpha[std.prop.below(mut s, list.len(alpha))]
+        }
+        if !allow_leading_zero && i == seg_start && ch == b'0' {
+            // Avoid leading zeros in multi-digit numeric segments.
+            if i + 1 < target_len {
+                ch = b'1' + int.truncate(std.prop.below(mut s, 9))
+            }
+        }
+        if !int.is_ascii_digit(ch) {
+            seg_all_digits = false
+        }
+        string.push_char(mut out, option.unwrap(char.from_u32(int.widen(ch))))
+    }
+    // Keep unused flag clean.
+    let _ = seg_all_digits
+    take out
+}
+
+fn draw_semver_string(mut s: std.prop.Source) -> String {
+    let maj = match std.prop.below(mut s, 4) {
+        0 => 1u64,
+        1 => 0u64,
+        2 => 2u64,
+        _ => std.prop.below(mut s, 16),
+    }
+    let min = std.prop.below(mut s, 4)
+    let pat = std.prop.below(mut s, 4)
+    let pre = draw_ident_text(mut s, false)
+    let build = draw_ident_text(mut s, true)
+    let mut out = "\(maj).\(min).\(pat)"
+    if string.byte_len(pre) > 0 {
+        string.push_char(mut out, '-')
+        string.push(mut out, pre)
+    }
+    if string.byte_len(build) > 0 {
+        string.push_char(mut out, '+')
+        string.push(mut out, build)
+    }
+    take out
+}
+
+fn flip_order(o: Order) -> Order {
+    match o {
+        Less => Greater,
+        Equal => Equal,
+        Greater => Less,
+    }
+}
+
+@test
+fn prop_short_vs_long_and_round_trip() -> Result[(), ()] {
+    let mut cfg = std.prop.config()
+    cfg.cases = 200
+    cfg.case_steps = 50000000
+    let triple_gen = std.prop.make(
+        fn(mut s: std.prop.Source) -> (String, String, String) {
+            let a = draw_semver_string(mut s)
+            let b = draw_semver_string(mut s)
+            let c = draw_semver_string(mut s)
+            (take a, take b, take c)
+        },
+        fn(v: (String, String, String), mut out: String) {
+            string.push(mut out, "(\(v.0), \(v.1), \(v.2))")
+        },
+    )
+    std.prop.check(
+        cfg,
+        triple_gen,
+        fn(t: (String, String, String)) -> Result[(), String] {
+            let va = semver.parse(t.0) ?=> |_| "parse failed for \(t.0)"
+            let vb = semver.parse(t.1) ?=> |_| "parse failed for \(t.1)"
+            let vc = semver.parse(t.2) ?=> |_| "parse failed for \(t.2)"
+            for (
+                raw,
+                v,
+            ) in [(clone(t.0), clone(va)), (clone(t.1), clone(vb)), (clone(t.2), clone(vc))] {
+                let fmt = semver.format(v)
+                if fmt != raw {
+                    return Error("format mismatch: \(fmt) != \(raw)")
+                }
+                let reparsed = semver.parse(fmt) ?=> |_| "reparse failed"
+                if reparsed != v {
+                    return Error("round-trip mismatch for \(raw)")
+                }
+                if semver.compare(v, v) != Equal || semver.compare_with_build(v, v) != Equal {
+                    return Error("reflexivity failed for \(raw)")
+                }
+            }
+            for with_build in [false, true] {
+                let ab = if with_build {
+                    semver.compare_with_build(va, vb)
+                } else {
+                    semver.compare(va, vb)
+                }
+                let ba = if with_build {
+                    semver.compare_with_build(vb, va)
+                } else {
+                    semver.compare(vb, va)
+                }
+                let bc = if with_build {
+                    semver.compare_with_build(vb, vc)
+                } else {
+                    semver.compare(vb, vc)
+                }
+                let ac = if with_build {
+                    semver.compare_with_build(va, vc)
+                } else {
+                    semver.compare(va, vc)
+                }
+                if ab != oracle_cmp_version(va, vb, with_build) {
+                    return Error("oracle mismatch for \(t.0) vs \(t.1)")
+                }
+                if bc != oracle_cmp_version(vb, vc, with_build) {
+                    return Error("oracle mismatch for \(t.1) vs \(t.2)")
+                }
+                if ac != oracle_cmp_version(va, vc, with_build) {
+                    return Error("oracle mismatch for \(t.0) vs \(t.2)")
+                }
+                if ab != flip_order(ba) {
+                    return Error("antisymmetry failed for \(t.0) vs \(t.1)")
+                }
+                if ab == Less && bc == Less && ac != Less {
+                    return Error("transitivity failed")
+                }
+                if ab == Greater && bc == Greater && ac != Greater {
+                    return Error("transitivity failed")
+                }
+            }
+            Ok(())
+        },
+    )
+}

@@ -1,7 +1,7 @@
 pkg_v1.Package(
     name: "hirsel.ai/semver",
     version: "1.0.0",
-    min_hirsel: "0.5.0",
+    min_hirsel: "0.6.0",
     description: Some("Strict zero-authority Semantic Versioning 2.0.0 and version requirement library."),
     topics: Some(["semver", "version", "versioning", "ranges", "parsing"]),
     charge: ChargeV1,

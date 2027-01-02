@@ -636,3 +636,106 @@ fn satisfying_matches_oracle_across_operators_and_cap() -> Result[(), ()] {
     }
     Ok(())
 }
+
+fn draw_comparator_text(mut s: std.prop.Source) -> String {
+    let op_kind = std.prop.below(mut s, 8)
+    let maj = std.prop.below(mut s, 4)
+    let min = std.prop.below(mut s, 4)
+    let pat = std.prop.below(mut s, 4)
+    if op_kind == 7 {
+        if std.prop.below(mut s, 2) == 0 {
+            return "\(maj).*"
+        }
+        return "\(maj).\(min).*"
+    }
+    let prefix = match op_kind {
+        0 => "=",
+        1 => ">",
+        2 => ">=",
+        3 => "<",
+        4 => "<=",
+        5 => "~",
+        _ => "^",
+    }
+    match std.prop.below(mut s, 4) {
+        0 => "\(prefix)\(maj)",
+        1 => "\(prefix)\(maj).\(min)",
+        2 => "\(prefix)\(maj).\(min).\(pat)",
+        _ => {
+            let tag = match std.prop.below(mut s, 3) {
+                0 => "alpha.1",
+                1 => "0",
+                _ => "rc.1234567890123456",
+            }
+            "\(prefix)\(maj).\(min).\(pat)-\(tag)"
+        },
+    }
+}
+
+fn draw_req_text(mut s: std.prop.Source) -> String {
+    let branches = 1 + std.prop.below(mut s, 3)
+    let mut out = string.new()
+    for b in 0u64 .. branches {
+        if b > 0 {
+            string.push(mut out, " || ")
+        }
+        let comps = 1 + std.prop.below(mut s, 3)
+        for c in 0u64 .. comps {
+            if c > 0 {
+                string.push(mut out, ", ")
+            }
+            string.push(mut out, draw_comparator_text(mut s))
+        }
+    }
+    take out
+}
+
+@test
+fn prop_req_format_and_match_round_trip() -> Result[(), ()] {
+    // Exact boundary: 32 comparators and 32 OR branches are accepted.
+    let _ = must_req(
+        ">1, >2, >3, >4, >5, >6, >7, >8, >9, >10, >11, >12, >13, >14, >15, >16, >17, >18, >19, >20, >21, >22, >23, >24, >25, >26, >27, >28, >29, >30, >31, >32",
+    )
+    let _ = must_req(
+        "=1 ||=2 ||=3 ||=4 ||=5 ||=6 ||=7 ||=8 ||=9 ||=10 ||=11 ||=12 ||=13 ||=14 ||=15 ||=16 ||=17 ||=18 ||=19 ||=20 ||=21 ||=22 ||=23 ||=24 ||=25 ||=26 ||=27 ||=28 ||=29 ||=30 ||=31 ||=32",
+    )
+    let mut cfg = std.prop.config()
+    cfg.cases = 150
+    cfg.case_steps = 50000000
+    let gen = std.prop.make(
+        fn(mut s: std.prop.Source) -> String {
+            draw_req_text(mut s)
+        },
+        fn(v: String, mut out: String) {
+            string.push(mut out, v)
+        },
+    )
+    std.prop.check(
+        cfg,
+        gen,
+        fn(raw: String) -> Result[(), String] {
+            let req = semver.parse_req(raw) ?=> |_| "parse_req failed for \(raw)"
+            let formatted = semver.format_req(req)
+            let reparsed = semver.parse_req(formatted) ?=> |_| "reparse_req failed for \(formatted)"
+            if reparsed != req {
+                return Error("req round-trip mismatch: \(raw) -> \(formatted)")
+            }
+            for vs in [
+                "0.0.0",
+                "0.1.0",
+                "1.0.0-alpha.1",
+                "1.0.0",
+                "1.2.3-rc.1234567890123456",
+                "1.2.3",
+                "2.0.0",
+                "3.3.3",
+            ] {
+                let v = must_parse(vs)
+                if semver.matches(req, v) != semver.matches(reparsed, v) {
+                    return Error("match divergence on \(vs) for \(raw)")
+                }
+            }
+            Ok(())
+        },
+    )
+}

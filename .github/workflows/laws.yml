@@ -52,4 +52,6 @@ jobs:
         hirsel.ai/semver@1/laws/req_inclusive_bounds_and_prerelease_compatibility
         hirsel.ai/semver@1/laws/text_representation_boundaries_and_big_numeric_pre
         hirsel.ai/semver@1/laws/satisfying_matches_oracle_across_operators_and_cap
-      floors: '{".": 25}'
+        hirsel.ai/semver@1/laws/prop_short_vs_long_and_round_trip
+        hirsel.ai/semver@1/laws/prop_req_format_and_match_round_trip
+      floors: '{".": 31}'

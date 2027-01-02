@@ -134,7 +134,7 @@ pub fn parse_hirsel_package(input: String) -> Result[Version, Error] {
         return Error(Empty)
     }
     let (major, at0) = parse_u64_span(b, 0, end)?
-    if major > U32_MAX {
+    if major > int.widen(int.U32_MAX) {
         return Error(ComponentOutOfRange)
     }
     if at0 >= end {
@@ -144,7 +144,7 @@ pub fn parse_hirsel_package(input: String) -> Result[Version, Error] {
         return Error(InvalidChar(at0))
     }
     let (minor, at1) = parse_u64_span(b, at0 + 1, end)?
-    if minor > U32_MAX {
+    if minor > int.widen(int.U32_MAX) {
         return Error(ComponentOutOfRange)
     }
     if at1 >= end {
@@ -154,7 +154,7 @@ pub fn parse_hirsel_package(input: String) -> Result[Version, Error] {
         return Error(InvalidChar(at1))
     }
     let (patch, at2) = parse_u64_span(b, at1 + 1, end)?
-    if patch > U32_MAX {
+    if patch > int.widen(int.U32_MAX) {
         return Error(ComponentOutOfRange)
     }
     if at2 == end {
@@ -265,7 +265,9 @@ pub fn parse_app_semver_with_build(input: String) -> Result[Version, Error] {
 /// - optional strict SemVer 2.0.0 `-PRE` and `+BUILD` metadata with no length cap
 pub fn parse_canonical_release(input: String) -> Result[Version, Error] {
     let v = parse(input)?
-    if v.major > U32_MAX || v.minor > U32_MAX || v.patch > U32_MAX {
+    if v.major > int.widen(int.U32_MAX)
+        || v.minor > int.widen(int.U32_MAX)
+        || v.patch > int.widen(int.U32_MAX) {
         return Error(ComponentOutOfRange)
     }
     Ok(take v)
@@ -928,7 +930,7 @@ fn suffix_rank(t: Text, is_build: bool) -> u64 noalloc {
 
 fn core_key_slow(major: u64, minor: u64, patch: u64) -> u64 noalloc {
     if major >= RANK_MAX {
-        return U64_MAX
+        return int.U64_MAX
     }
     let in_major = major << 52
     if minor >= RANK_MAX {
